@@ -10,7 +10,7 @@ connections, 2FA support and automatic reconnect.
 **[Download the latest version](https://github.com/DinamoXP/Kamen-SSHFS-Manager/releases/latest/download/Kamen.SSHFS.Manager.exe)** (Windows 10/11, 64-bit) and see
 [Install](#install).
 
-![Kamen SSHFS Manager main window with three mounted drives and their disk usage](images/main.jpg?v=3d79eaad)
+![Kamen SSHFS Manager main window with three mounted drives and their disk usage](images/main.jpg?v=00f4acab)
 
 ## Install
 
@@ -62,7 +62,7 @@ From then on, updates come through **Update Now**.
 
 | New connection | Settings |
 |:---:|:---:|
-| ![Connection details form with Test Connection and Browse](images/new_connection.jpg?v=e1404e7b) | ![Settings window with theme, startup, connections, drive, update and logging options](images/settings.jpg?v=b1a87aed) |
+| ![Connection details form with Test Connection and Browse](images/new_connection.jpg?v=adfcab79) | ![Settings window with theme, startup, connections, drive, update and logging options](images/settings.jpg?v=7faa38b7) |
 
 ## Features
 
@@ -97,7 +97,8 @@ From then on, updates come through **Update Now**.
 - **Tasks**: to-dos, server commands, programs and folder copies, run by
   hand, on a schedule, when a drive connects or when the app starts
   (see [Tasks](#tasks))
-- Connect automatically when the app starts (per connection)
+- Connect automatically when the app starts (per connection, on by default
+  for new connections)
 - Start with Windows, minimized to the tray (on by default); auto-connect
   retries for about a minute at login while the network comes up
 - Dark and light themes
@@ -361,7 +362,7 @@ In the Tunnels window, each tunnel shows whether it's **Running**,
 
 | Tunnels | + Add Tunnel |
 |:---:|:---:|
-| ![Tunnels window with a web panel, a database and a SOCKS proxy](images/tunnels.jpg?v=fc931af7) | ![New Tunnel dialog with the Portainer preset](images/new_tunnel.jpg?v=f2f95159) |
+| ![Tunnels window with a web panel, a database and a SOCKS proxy](images/tunnels.jpg?v=fc931af7) | ![New Tunnel dialog with the Portainer preset](images/new_tunnel.jpg?v=3964d7cf) |
 
 | Type | Use it for | How to use it |
 |---|---|---|

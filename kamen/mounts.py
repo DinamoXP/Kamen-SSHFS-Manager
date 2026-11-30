@@ -158,7 +158,10 @@ def winget_install(name):
     winget = find_winget()
     if not winget:
         return False, "winget not found"
-    p = subprocess.run([winget, "install", "--id", WINGET_IDS[name], "--exact", "--silent",
+    # --source winget: without it winget also asks the Microsoft Store catalog,
+    # and when that fails (e.g. a certificate error) it stops instead of installing
+    p = subprocess.run([winget, "install", "--id", WINGET_IDS[name], "--exact",
+                        "--source", "winget", "--silent",
                         "--accept-package-agreements", "--accept-source-agreements",
                         "--disable-interactivity"],
                        capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -349,6 +352,28 @@ def _sudo_sftp_command(read_only, with_password):
         launch = f'exec sudo -n "$p"{flags}'
     return f'for p in {paths}; do [ -x "$p" ] || continue; {launch}; done; exit 1'
 
+def ssh_config_problem(ssh_exe, user, host, port):
+    """SSHFS-Win comes with its own, older ssh (OpenSSH 8.4), which reads the
+    same %USERPROFILE%\\.ssh\\config as Windows' ssh but stops at settings it
+    doesn't know (added in newer OpenSSH versions). Returns ssh's complaint,
+    or "" when the config is fine or there is none."""
+    from pathlib import Path
+    cfg = Path.home() / ".ssh" / "config"
+    if not cfg.is_file():
+        return ""
+    try:
+        # -G only reads the config and prints the result; nothing connects
+        p = subprocess.run([ssh_exe, "-F", str(cfg).replace("\\", "/"), "-G",
+                            "-p", str(port), f"{user}@{host}"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if p.returncode == 0:
+        return ""
+    lines = [l.strip() for l in p.stderr.splitlines() if l.strip()]
+    return next((l for l in lines if "line" in l.lower()), lines[0] if lines else "unknown error")
+
 def connect(conn, log=None):
     cid, drive = conn["id"], conn["drive_letter"]
     state = probe_drive(drive)
@@ -456,10 +481,21 @@ def connect(conn, log=None):
         args += ["-oPreferredAuthentications=publickey,keyboard-interactive",
                  f"-oIdentityFile={conn['key_path'].replace(chr(92), '/')}"]
 
+    sshfs_dir = os.path.dirname(sshfs)
+    problem = ssh_config_problem(os.path.join(sshfs_dir, "ssh.exe"), user,
+                                 bare_host(conn["host"]), port)
+    if problem:
+        args += ["-F", "/dev/null"]
+        if log:
+            log("[WARN] Your SSH config (%USERPROFILE%\\.ssh\\config) has a setting the "
+                "SSH client in SSHFS-Win (OpenSSH 8.4) doesn't understand, so this drive "
+                f"connects without it. ssh said: {problem.split(': ', 1)[-1]}\n")
+
     if conn.get("jump_host"):
         # Through a jump host: ssh runs this app as its "shell" for the hop
         import shlex
-        args.append("-oProxyCommand=" + shlex.join(jump_hop_args(conn, "ssh")))
+        args.append("-oProxyCommand=" + shlex.join(
+            jump_hop_args(conn, "ssh", skip_config=bool(problem))))
 
     for opt in conn.get("extra_args", "").split():
         args.append(opt)
@@ -471,9 +507,7 @@ def connect(conn, log=None):
         )
         log(f"[CMD] {safe}\n")
 
-    # Include full PATH plus the sshfs bin dir
-    import os.path
-    sshfs_dir = os.path.dirname(sshfs)
+    # Include full PATH plus the sshfs bin dir (so sshfs runs SSHFS-Win's own ssh)
     env = os.environ.copy()
     env["PATH"] = (sshfs_dir + os.pathsep + str(CONFIG_PATH.parent)
                    + os.pathsep + env.get("PATH", ""))

@@ -1005,11 +1005,15 @@ class EditDialog(tk.Toplevel):
             elif is_existing and letter == self.conn.get("drive_letter"):
                 all_letters.append(letter)
 
-        # Pick a sensible default: keep saved value if still in the list,
-        # otherwise the first free letter.
+        # Pick a sensible default: keep the saved letter if it's still in the
+        # list (a new connection's only if no other connection has it), otherwise
+        # the first letter from Z: down that no other connection uses either.
         saved_drive = self.conn.get("drive_letter", "")
-        current_drive = saved_drive if saved_drive in all_letters else (
-            all_letters[0] if all_letters else "Z:")
+        unclaimed = [l for l in reversed(all_letters) if l not in claimed]
+        if saved_drive in all_letters and (is_existing or saved_drive not in claimed):
+            current_drive = saved_drive
+        else:
+            current_drive = (unclaimed or list(reversed(all_letters)) or ["Z:"])[0]
 
         drive_row = tk.Frame(form, bg=BG)
         drive_row.grid(row=6, column=1, sticky="ew", padx=(0,14), pady=5)

@@ -291,4 +291,4 @@ def new_connection():
             "host": "", "port": 22, "user": "", "remote_path": "/",
             "drive_letter": "Z:", "auth_type": "password",
             "password": "", "passphrase": "", "sudo_password": "", "key_path": "", "extra_args": "",
-            "auto_connect": False, "verify_host_key": False}
+            "auto_connect": True, "verify_host_key": False}

@@ -238,11 +238,14 @@ def parse_jump(spec, default_user):
         raise ValueError(spec)
     return user or default_user, host, port
 
-def jump_hop_args(conn, ssh):
+def jump_hop_args(conn, ssh, skip_config=False):
     """ssh command for the jump hop: `ssh -W` to the real server through the
-    jump host, with this connection's login settings. ssh fills in %h and %p."""
+    jump host, with this connection's login settings. ssh fills in %h and %p.
+    skip_config: don't read ~/.ssh/config (see mounts.ssh_config_problem)."""
     user, host, port = parse_jump(conn.get("jump_host"), conn["user"])
     args = [ssh, "-p", str(port)]
+    if skip_config:
+        args += ["-F", "/dev/null"]
     if not conn.get("verify_host_key", False):
         args += ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
     if conn.get("auth_type") == "key" and conn.get("key_path"):

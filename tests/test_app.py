@@ -299,6 +299,33 @@ class Https(unittest.TestCase):
                     if isinstance(h, urllib.request.HTTPSHandler)]
         self.assertTrue(handlers)
 
+class SshConfig(unittest.TestCase):
+    """SSHFS-Win's own ssh (OpenSSH 8.4) stops at newer ~/.ssh/config settings."""
+    SSH = r"C:\Program Files\SSHFS-Win\bin\ssh.exe"
+
+    def check(self, text):
+        with tempfile.TemporaryDirectory() as home:
+            if text is not None:
+                (Path(home) / ".ssh").mkdir()
+                (Path(home) / ".ssh" / "config").write_text(text, encoding="utf-8")
+            with mock.patch.dict("os.environ", {"USERPROFILE": home}):
+                return mounts.ssh_config_problem(self.SSH, "user", "192.0.2.1", 22)
+
+    def test_config_check(self):
+        if not Path(self.SSH).is_file():
+            self.skipTest("SSHFS-Win not installed")
+        self.assertEqual(self.check(None), "")
+        self.assertEqual(self.check("Host *\n    ServerAliveInterval 30\n"), "")
+        # ObscureKeystrokeTiming came with OpenSSH 9.5
+        self.assertIn("obscurekeystroketiming",
+                      self.check("Host *\n    ObscureKeystrokeTiming no\n").lower())
+
+    def test_jump_hop_skips_config(self):
+        conn = dict(config.new_connection(), user="u", jump_host="jump.example.com")
+        self.assertNotIn("-F", ssh.jump_hop_args(conn, "ssh"))
+        args = ssh.jump_hop_args(conn, "ssh", skip_config=True)
+        self.assertEqual(args[args.index("-F") + 1], "/dev/null")
+
 
 if __name__ == "__main__":
     unittest.main()
