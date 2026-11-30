@@ -1,3 +1,5 @@
+![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=4bc32d40)
+
 # Kamen SSHFS Manager
 
 [![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-0070ba?logo=paypal&logoColor=white)](https://www.paypal.com/donate/?hosted_button_id=MQFRBZWV6TD6W)
