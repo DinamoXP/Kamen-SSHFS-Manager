@@ -1,4 +1,4 @@
-![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=cee3ebb9)
+![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=8bc62ca0)
 
 # Kamen SSHFS Manager
 
