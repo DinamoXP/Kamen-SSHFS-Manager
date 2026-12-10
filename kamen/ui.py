@@ -14,9 +14,11 @@ from tkinter import filedialog, messagebox, ttk
 from .config import (
     APP_NAME,
     APP_VERSION,
+    BUSY_GRACE_SECS,
     HUNG_RESTART_SECS,
     LOG_PATH,
     RECONNECT_ARG,
+    SERVER_CHECK_SECS,
     STARTUP_ARG,
     THEMES,
     _startup_command,
@@ -44,6 +46,7 @@ from .mounts import (
     missing_requirements,
     mount_format,
     mount_option,
+    server_reachable,
 )
 from .ssh import (
     ASKPASS_ENV,
@@ -700,8 +703,10 @@ class Card(tk.Frame):
         if st == "hung":
             menu.add_command(label="Restart", command=self._restart)
             menu.add_command(label="Kill", command=self._kill)
-        elif st == "connected":
+        elif st in ("connected", "busy"):
             menu.add_command(label="Disconnect", command=self._disconnect)
+        elif st == "offline":
+            menu.add_command(label="Disconnect", command=lambda: self.mgr.stop_waiting(self.conn["id"]))
         elif st == "foreign":
             menu.add_command(label="Change Letter...", command=self._toggle)
         else:
@@ -787,8 +792,8 @@ class Card(tk.Frame):
         state = self.mgr._drive_state.get(drive)
         if state is None:
             state = "checking" if letter_present(drive) else "unmounted"
-        self._set({"mounted": "connected", "unmounted": "disconnected",
-                   "hung": "hung"}.get(state, "checking"))
+        self._set({"mounted": "connected", "unmounted": "disconnected", "hung": "hung",
+                   "busy": "busy", "offline": "offline", "waiting": "offline"}.get(state, "checking"))
 
     def _set(self, status):
         if status == self._status:
@@ -796,7 +801,7 @@ class Card(tk.Frame):
         self._status = status
         dot_colors = {"connected": SUCCESS, "connecting": WARNING, "stopping": WARNING,
                       "hung": WARNING, "disconnected": FG_MUTED, "error": DANGER,
-                      "foreign": DANGER}
+                      "foreign": DANGER, "busy": ACCENT, "offline": DANGER}
         color = dot_colors.get(status, FG_MUTED)
         self.cv.itemconfig(self._tile, image=_tile_image(
             self.TILE, _blend(BG_CARD, color, 0.16), _blend(BG_CARD, color, 0.6)))
@@ -805,6 +810,12 @@ class Card(tk.Frame):
         if status == "hung":
             self.lbl_drive.configure(text="not responding", fg=WARNING)
             self.btn_kill.pack(side="left", padx=3, after=self.btn_con)
+        elif status == "busy":
+            self.lbl_drive.configure(text="busy, waiting on the server", fg=ACCENT)
+            self.btn_kill.pack_forget()
+        elif status == "offline":
+            self.lbl_drive.configure(text="server offline, reconnects when it's back", fg=DANGER)
+            self.btn_kill.pack_forget()
         elif status == "foreign":
             drive = self.conn["drive_letter"]
             other = self.mgr._foreign.get(drive, "another drive")
@@ -823,7 +834,7 @@ class Card(tk.Frame):
         elif status in ("checking", "stopping"):
             text = "Checking…" if status == "checking" else "Stopping…"
             self.btn_con.configure(text=text, bg=BG_INPUT, fg=FG_MUTED, state="disabled")
-        elif status == "connected":
+        elif status in ("connected", "busy", "offline"):
             self.btn_con.configure(text="Disconnect", bg=DANGER, fg="white", state="normal")
         elif status == "connecting":
             self.btn_con.configure(text="Connecting…", bg=WARNING, fg="white", state="disabled")
@@ -831,7 +842,8 @@ class Card(tk.Frame):
             self.btn_con.configure(text="Connect", bg=ACCENT, fg="white", state="normal")
 
     def _toggle(self):
-        if self._status == "connected": self._disconnect()
+        if self._status in ("connected", "busy"): self._disconnect()
+        elif self._status == "offline": self.mgr.stop_waiting(self.conn["id"])
         elif self._status == "hung": self._restart()
         elif self._status == "foreign":
             self.mgr._wait_free.discard(self.conn["id"])
@@ -864,6 +876,10 @@ class Card(tk.Frame):
         self.mgr.log(f"[INFO] Connecting to {self.conn['name']}...\n")
         def w():
             ok = connect(conn, log=self.mgr.log)
+            if not ok and conn.get("auth_type") != "ask" and not server_reachable(conn):
+                self.mgr.wait_for_server(cid)  # connects by itself when it's back
+                return
+            self.mgr._wait_online.pop(cid, None)
             self.mgr.set_card_status(cid, "connected" if ok else "error")
             if not ok: self.mgr.set_card_status(cid, "disconnected", delay=2500)
             if not ok and retries > 0 and conn.get("auth_type") != "ask":
@@ -873,6 +889,7 @@ class Card(tk.Frame):
         threading.Thread(target=w, daemon=True).start()
 
     def _disconnect(self):
+        self.mgr._wait_online.pop(self.conn["id"], None)
         self.mgr.log(f"[INFO] Disconnecting {self.conn['name']}...\n")
         def w():
             disconnect(self.conn, log=self.mgr.log)
@@ -894,6 +911,11 @@ class Card(tk.Frame):
             self.mgr.delete_connection(self.conn["id"])
     def _open(self):
         drive = self.conn["drive_letter"]
+        if self._status == "busy":
+            messagebox.showinfo("Busy",
+                f"Drive {drive} is busy: it's waiting for the server to finish "
+                f"writing. Try again in a moment.", parent=self.mgr)
+            return
         if self._status == "hung":
             messagebox.showwarning("Not responding",
                 f"Drive {drive} is not responding. Use Restart or Kill first.",
@@ -1714,8 +1736,10 @@ class SettingsDialog(tk.Toplevel):
         self.restart_var = tk.BooleanVar(value=settings.get("auto_restart_hung", False))
         tk.Checkbutton(body, text="Restart a drive that stops responding",
                        variable=self.restart_var, **radio).pack(anchor="w", padx=(18, 0))
-        note(f"After {HUNG_RESTART_SECS} seconds of no answer while no data is moving. "
-             "A drive that is just busy with a big copy is never restarted. On by default.")
+        note(f"After {HUNG_RESTART_SECS} seconds of no answer while the server is up and no "
+             "data has moved for a few minutes. A drive busy with a big copy is never "
+             "restarted, and when the server is offline the drive waits for it and comes "
+             "back by itself. On by default.")
 
         section("Updates")
         self.update_var = tk.BooleanVar(value=settings.get("check_updates", False))
@@ -2117,9 +2141,12 @@ class App(tk.Tk):
         self._cards = {}
         self._fit_pending = False
         self._ping = {}  # connection id -> last ping in ms (None: no answer)
-        self._drive_state = {}  # drive -> "mounted" / "unmounted" / "hung" / "foreign", set by the poll worker
+        # drive -> "mounted" / "unmounted" / "hung" / "busy" / "offline" / "waiting" /
+        # "foreign", set by the poll worker
+        self._drive_state = {}
         self._foreign = {}  # drive -> what else uses that letter, e.g. "magicJack (CD drive)"
         self._wait_free = set()  # connection ids to connect once their letter is free again
+        self._wait_online = {}   # connection id -> next check: connect once its server is back
         self._tasks = load_tasks()
         self._task_running = set()  # task ids running right now
         self._task_due = {}  # task id -> next scheduled run (epoch seconds)
@@ -2739,9 +2766,31 @@ class App(tk.Tk):
         w = self._tunnel_windows.pop(cid, None)
         if w and w.winfo_exists():
             w.destroy()
+        self._wait_online.pop(cid, None)
         self._connections = [c for c in self._connections if c["id"] != cid]
         save_connections(self._connections)
         self._render()
+
+    def wait_for_server(self, cid):
+        """The server can't be reached: keep checking and connect once it's back.
+        Runs on worker threads."""
+        conn = self.find_conn(cid)
+        if not conn:
+            return
+        if cid not in self._wait_online:
+            self.log(f"[INFO] {conn['name']}: {conn['host']} can't be reached. It connects "
+                     f"by itself when the server is back.\n")
+        self._wait_online[cid] = time.time() + SERVER_CHECK_SECS
+        self.set_card_status(cid, "offline")
+
+    def stop_waiting(self, cid):
+        """Disconnect on a card whose server is offline."""
+        self._wait_online.pop(cid, None)
+        conn = self.find_conn(cid)
+        if conn and self._ours_mounted(conn):
+            self.kill_mount(cid)
+        else:
+            self.set_card_status(cid, "disconnected")
 
     def _all_drives_menu(self):
         """Header button: Connect All / Disconnect All."""
@@ -2841,6 +2890,9 @@ class App(tk.Tk):
                 return
             self.set_card_status(cid, "connecting")
             ok = connect(conn, log=self.log)
+            if not ok and conn.get("auth_type") != "ask" and not server_reachable(conn):
+                self.wait_for_server(cid)
+                return
             self.set_card_status(cid, "connected" if ok else "error")
             if not ok:
                 self.set_card_status(cid, "disconnected", delay=2500)
@@ -2851,7 +2903,11 @@ class App(tk.Tk):
             hits = {}        # drive -> consecutive "hung" probes
             space_at = {}    # drive -> last free-space check
             since = {}       # drive -> time it was first reported hung
-            io_seen = {}     # drive -> sshfs CPU time (ms) at the last slow probe
+            pid_cache = {}   # drive -> (time looked up, sshfs PIDs)
+            cpu_last = {}    # drive -> sshfs CPU time (ms) at the last round
+            active_at = {}   # drive -> last time sshfs used CPU, i.e. moved data
+            reach = {}       # drive -> (time checked, server answered)
+            episode = {}     # drive -> last state, for one log line per change
             restarted = set()
             first = True
             while first or not self._stop.wait(5):
@@ -2887,17 +2943,58 @@ class App(tk.Tk):
                                              daemon=True).start()
                     except Exception:
                         continue
-                    if state == "hung":
-                        # Slow to answer while a big copy is running isn't
-                        # frozen: if sshfs did work (used CPU) since the last
-                        # slow probe, it's busy, so don't count it (or restart it).
-                        io = cpu_ms(_find_sshfs_pids_for_drive(drive))
-                        busy = io is not None and io_seen.get(drive) not in (None, io)
-                        io_seen[drive] = io
-                        if busy:
-                            state = "mounted"
+                    now = time.time()
+                    # Letter there but the drive answers with an error: our
+                    # sshfs is still running but can't reach the server.
+                    if (state == "unmounted" and letter_present(drive)
+                            and drive not in self._foreign and self._sshfs_pids(drive, pid_cache, now)):
+                        state = "hung"
+                    # Moving data costs sshfs CPU: remember when it last did.
+                    if state in ("mounted", "hung"):
+                        used = cpu_ms(self._sshfs_pids(drive, pid_cache, now))
+                        if used is None:
+                            pid_cache.pop(drive, None)
+                        elif cpu_last.get(drive) not in (None, used):
+                            active_at[drive] = now
+                        cpu_last[drive] = used
                     else:
-                        io_seen.pop(drive, None)
+                        for d in (pid_cache, cpu_last, active_at):
+                            d.pop(drive, None)
+                    if state == "hung":
+                        if now - active_at.get(drive, -1e9) < BUSY_GRACE_SECS:
+                            # Slow, but it moved data a moment ago: a big copy
+                            # waiting on the server's disk. Never restart it.
+                            state = "busy"
+                        else:
+                            r = reach.get(drive)
+                            if r is None or now - r[0] >= SERVER_CHECK_SECS:
+                                r = reach[drive] = (now, server_reachable(conn))
+                            if not r[1]:
+                                state = "offline"  # restarting can't help; sshfs reconnects when it's back
+                    else:
+                        reach.pop(drive, None)
+                    if state == "unmounted" and cid in self._wait_online:
+                        if now >= self._wait_online.get(cid, 0):
+                            if server_reachable(conn):
+                                self._wait_online.pop(cid, None)
+                                self.log(f"[INFO] {conn['host']} is back, connecting "
+                                         f"{conn['name']}.\n")
+                                self.after(0, card._connect)
+                            else:
+                                self._wait_online[cid] = now + SERVER_CHECK_SECS
+                        state = "waiting"
+                    prev = episode.get(drive)
+                    episode[drive] = state
+                    if state == "busy" and prev != "busy":
+                        self.log(f"[INFO] {drive} is slow to answer but was moving data "
+                                 f"recently: busy, not frozen.\n")
+                    elif state == "offline" and prev != "offline":
+                        self.log(f"[WARN] {drive} ({conn['name']}): {conn['host']} can't be "
+                                 f"reached. Waiting for it to come back.\n")
+                        self._notify(f"{conn['name']} ({drive}): the server is offline. "
+                                     f"The drive comes back when the server does.")
+                    elif state == "mounted" and prev in ("busy", "offline") and drive not in since:
+                        self.log(f"[INFO] {drive} is responding again.\n")
                     if state == "hung":
                         hits[drive] = hits.get(drive, 0) + 1
                         if hits[drive] < 2:
@@ -2913,7 +3010,7 @@ class App(tk.Tk):
                                          f"it stopped responding.")
                             self.after(0, self.kill_mount, cid, True)
                     else:
-                        if drive in since:
+                        if drive in since and state == "mounted":
                             self.log(f"[INFO] {drive} is responding again.\n")
                         hits.pop(drive, None)
                         since.pop(drive, None)
@@ -2927,6 +3024,14 @@ class App(tk.Tk):
                         return  # app closed
                     # main loop not started yet: try again on the next round
         threading.Thread(target=loop, daemon=True).start()
+
+    @staticmethod
+    def _sshfs_pids(drive, cache, now):
+        """sshfs PIDs for a drive, looked up again at most once a minute."""
+        hit = cache.get(drive)
+        if not hit or not hit[1] or now - hit[0] > 60:
+            hit = cache[drive] = (now, _find_sshfs_pids_for_drive(drive))
+        return hit[1]
 
     def _upgrade_mounts(self):
         """Drives mounted by an older version the way that version mounted them
@@ -3037,7 +3142,8 @@ class App(tk.Tk):
 
     def _apply_poll_snapshot(self, snapshot):
         status = {"mounted": "connected", "unmounted": "disconnected", "hung": "hung",
-                  "foreign": "foreign"}
+                  "foreign": "foreign", "busy": "busy", "offline": "offline",
+                  "waiting": "offline"}
         for cid, state in snapshot:
             card = self._cards.get(cid)
             if card and card._status not in ("connecting", "stopping"):
@@ -3049,7 +3155,7 @@ class App(tk.Tk):
             # unmounted to mounted, not for drives already up at app start.
             prev = self._seen_state.get(cid)
             self._seen_state[cid] = state
-            if state == "mounted" and prev == "unmounted":
+            if state == "mounted" and prev in ("unmounted", "waiting"):
                 for t in self._tasks:
                     if t["trigger"] == "connect" and t["conn_id"] == cid and t["type"] != "todo":
                         self.run_task(t["id"], auto=True)
@@ -3338,12 +3444,18 @@ class App(tk.Tk):
             label = f"{conn['drive_letter']}\\  {conn['name']}"
             if status == "hung":
                 label += "  (not responding)"
+            elif status == "busy":
+                label += "  (busy)"
+            elif status == "offline":
+                label += "  (server offline)"
             sub = []
             if status == "hung":
                 sub.append(Item("Restart", ui(self.kill_mount, cid, True)))
                 sub.append(Item("Kill", ui(self.kill_mount, cid)))
-            elif status == "connected":
+            elif status in ("connected", "busy"):
                 sub.append(Item("Disconnect", ui(self._tray_card, cid, "_disconnect")))
+            elif status == "offline":
+                sub.append(Item("Disconnect", ui(self.stop_waiting, cid)))
             else:
                 sub.append(Item("Connect", ui(self._tray_card, cid, "_connect"),
                                 enabled=status in ("disconnected", "error", None)))

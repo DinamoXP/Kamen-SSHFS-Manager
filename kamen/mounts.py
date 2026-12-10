@@ -23,6 +23,7 @@ from .ssh import (
     _askpass_program,
     jump_hop_args,
     bare_host,
+    parse_jump,
 )
 from .winutil import (
     _process_cmdline,
@@ -609,6 +610,33 @@ def connect(conn, log=None):
 
     except Exception as e:
         if log: log(f"[ERROR] {e}\n")
+        return False
+
+def server_reachable(conn, timeout=3.0):
+    """True if the server's SSH service answers (the jump host's, if one is
+    set). Only opens the port and reads the greeting, no login, so it can't
+    trigger password prompts and costs the server almost nothing."""
+    import socket
+    host, port = conn["host"], int(conn.get("port") or 22)
+    try:
+        jump = parse_jump(conn.get("jump_host"), conn["user"])
+    except ValueError:
+        jump = None
+    if jump:
+        host, port = jump[1], jump[2]
+    try:
+        with socket.create_connection((bare_host(host), port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            greeting = s.recv(256)
+            if greeting:
+                # Say hello back, so sshd logs a normal closed connection
+                # instead of a missing identification string.
+                try:
+                    s.sendall(b"SSH-2.0-KamenSSHFS_check\r\n")
+                except OSError:
+                    pass
+            return bool(greeting)
+    except OSError:
         return False
 
 def _find_sshfs_pids_for_drive(drive: str):

@@ -177,6 +177,11 @@ def latest_release():
         return None
 
 HUNG_RESTART_SECS = 60
+# A slow drive that moved data this recently is busy (a big copy waiting on
+# the server's disk), not frozen.
+BUSY_GRACE_SECS = 120
+# How often to check whether an offline server is back.
+SERVER_CHECK_SECS = 30
 
 LOG_PATH = CONFIG_PATH.parent / "kamen.log"
 

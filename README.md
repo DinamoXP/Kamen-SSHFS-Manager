@@ -2,6 +2,11 @@
 
 # Kamen SSHFS Manager
 
+[![License](https://img.shields.io/badge/license-MIT-4c1)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/DinamoXP/Kamen-SSHFS-Manager?label=release&color=e05d44)](https://github.com/DinamoXP/Kamen-SSHFS-Manager/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/DinamoXP/Kamen-SSHFS-Manager/total?label=downloads&color=4c1)](https://github.com/DinamoXP/Kamen-SSHFS-Manager/releases)
+[![Stars](https://img.shields.io/github/stars/DinamoXP/Kamen-SSHFS-Manager?label=stars&color=007ec6&style=flat)](https://github.com/DinamoXP/Kamen-SSHFS-Manager/stargazers)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white)](#install)
 [![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-0070ba?logo=paypal&logoColor=white)](https://www.paypal.com/donate/?hosted_button_id=MQFRBZWV6TD6W)
 
 A Windows app for working with your SSH servers: mount remote folders as drive
@@ -124,6 +129,9 @@ From then on, updates come through **Update Now**.
 - **Log File** button opens the folder with the log file
 - Live status polling (every 5 s) that can't freeze the app, with
   **Restart** / **Kill** for a drive that stops responding
+- Tells a busy drive (a big copy) from a frozen one, so copies are never cut off
+- When a server is offline the card says so, and the drive connects by itself
+  when the server is back
 - Automatic reconnect when the network drops; one copy of the app at a time
 - The version is shown in the title bar and next to the app name; hover over
   it to see the build date and time
@@ -147,7 +155,7 @@ Open with the **⚙ Settings** button. Defaults are shown in bold.
 | Appearance              | **Dark** / Light                                    |
 | Start with Windows      | **On** / Off (enabled on first run of the exe)      |
 | Start minimized to tray | **On** / Off (applies when Windows starts the app)  |
-| Restart a drive that stops responding | **On** / Off (after 60 s of no answer and no data moving; a drive that is just busy with a big copy is never restarted) |
+| Restart a drive that stops responding | **On** / Off (after 60 s of no answer while the server is up and no data has moved for 2 minutes; a drive busy with a big copy is never restarted, and a drive whose server is offline waits for it) |
 | Enable debug log        | **On** / Off (also written to `kamen.log`)          |
 | Check for updates when the app starts | **On** / Off (at start and once a day; see [Updates](#updates)) |
 | Check for Updates (button) | Asks GitHub right now, even with the setting above off |
@@ -312,10 +320,19 @@ IPv6 address instead of its IPv4 one) counts as a new host.
 
 **Connecting when the server can't be reached**
 
-| How the connect starts                          | Retries                                           |
-|-------------------------------------------------|---------------------------------------------------|
-| Windows login ("Start with Windows" + a connection set to connect automatically) | 6 attempts, 10 s apart - about 1 minute if the network is down, up to ~2½ minutes if each attempt has to time out |
-| App started manually, or **Connect** clicked    | 1 attempt, no retry                               |
+If a connect fails because the server doesn't answer at all, the card shows
+**"server offline, reconnects when it's back"**. The app checks the server
+every 30 s and connects the drive as soon as it answers. This works the same
+at Windows login, when the app starts, and when you click **Connect**. Click
+**Disconnect** on the card to stop waiting.
+
+The check only opens the server's SSH port and reads its greeting. It doesn't
+log in, so it never asks for a password. Connections set to
+**Ask Each Time** don't wait, since connecting would ask you for a password
+out of the blue.
+
+If the server answers but the connect fails (wrong password, missing key), the
+card shows the error. At Windows login the app tries 6 times, 10 s apart.
 
 **When the connection drops while a drive is mounted**
 
@@ -336,9 +353,14 @@ opening it hangs), the app notices within about 10 seconds:
   drive is stuck.
 - With **Restart a drive that stops responding** on (the default), the app
   restarts it by itself after 60 seconds.
-- A drive that is slow only because it's busy (a big copy over a slow
-  connection) doesn't count: the app checks whether sshfs is still moving
-  data, and only a drive that is silent *and* idle is treated as frozen.
+
+Before calling a drive frozen, the app checks why it's slow:
+
+| What the app sees | Card shows | What happens |
+|---|---|---|
+| The drive moved data in the last 2 minutes | **busy, waiting on the server** | Nothing. A big copy often waits while the server writes to its disk; it's never restarted |
+| The server doesn't answer | **server offline, reconnects when it's back** | No restart (it can't help). sshfs reconnects by itself when the server is back |
+| The server answers, but the drive has been silent and idle | **not responding** | Restart after 60 s, if the setting is on |
 
 **When the drive letter is taken by something else**
 
@@ -421,6 +443,7 @@ Tasks are saved in `tasks.json` in the app's settings folder.
 | An AI tool or editor says the drive's folder can't be reached, though Explorer opens it | Drives mounted before v1.9.1 lack the network-share registration some tools need: use **All Drives > Disconnect All**, then **Connect All** |
 | `sshfs.exe not found`                          | Click **Install for me** in the banner (or install WinFsp, then SSHFS-Win, by hand) |
 | `[HUNG] X: not responding since ...`           | The drive's sshfs stopped answering. Click **Restart** on its card, or **Kill** to remove the drive |
+| Card says **server offline**                   | The server's SSH port doesn't answer: it's off, rebooting, or the network is down. The drive connects by itself when the server is back |
 | Banner: WinFsp / SSHFS-Win not installed       | Click **Install for me** and allow the Windows permission prompts. If it can't install them (no internet, or permission refused), click **Try again** or **Open download pages** |
 
 ## Building the .exe

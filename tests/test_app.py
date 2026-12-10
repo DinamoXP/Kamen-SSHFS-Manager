@@ -327,5 +327,55 @@ class SshConfig(unittest.TestCase):
         self.assertEqual(args[args.index("-F") + 1], "/dev/null")
 
 
+class ServerReachable(unittest.TestCase):
+    """Offline servers: the app waits for them instead of restarting drives."""
+
+    def serve(self, greeting):
+        import socket
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        self.addCleanup(srv.close)
+        def run():
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            with c:
+                if greeting:
+                    c.sendall(greeting)
+                c.settimeout(3)
+                try:
+                    c.recv(64)
+                except OSError:
+                    pass
+        threading.Thread(target=run, daemon=True).start()
+        return srv.getsockname()[1]
+
+    def conn(self, port, **kw):
+        return dict(config.new_connection(), host="127.0.0.1", port=port, user="u", **kw)
+
+    def test_answering_server(self):
+        port = self.serve(b"SSH-2.0-OpenSSH_9.6\r\n")
+        self.assertTrue(mounts.server_reachable(self.conn(port)))
+
+    def test_closed_port(self):
+        import socket
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        self.assertFalse(mounts.server_reachable(self.conn(port), timeout=1))
+
+    def test_silent_server(self):
+        port = self.serve(None)  # accepts but never greets: sshd is stuck
+        self.assertFalse(mounts.server_reachable(self.conn(port), timeout=1))
+
+    def test_checks_jump_host(self):
+        port = self.serve(b"SSH-2.0-OpenSSH_9.6\r\n")
+        c = self.conn(1, jump_host=f"127.0.0.1:{port}")  # the server itself is behind it
+        self.assertTrue(mounts.server_reachable(c))
+
+
 if __name__ == "__main__":
     unittest.main()
