@@ -1,4 +1,4 @@
-![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=3548cbf9)
+![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=4485c37e)
 
 # Kamen SSHFS Manager
 
@@ -17,7 +17,7 @@ connections, 2FA support and automatic reconnect.
 **[Download the latest version](https://github.com/DinamoXP/Kamen-SSHFS-Manager/releases/latest/download/Kamen.SSHFS.Manager.exe)** (Windows 10/11, 64-bit) and see
 [Install](#install).
 
-![Kamen SSHFS Manager main window with three mounted drives and their disk usage](images/main.jpg?v=e061fcef)
+![Kamen SSHFS Manager main window with four drives: three mounted with their disk usage, one waiting for its offline server](images/main.jpg?v=97fc4b35)
 
 ## Install
 
