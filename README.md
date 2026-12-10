@@ -1,4 +1,4 @@
-![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=c2e72d5a)
+![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=3548cbf9)
 
 # Kamen SSHFS Manager
 
@@ -17,7 +17,7 @@ connections, 2FA support and automatic reconnect.
 **[Download the latest version](https://github.com/DinamoXP/Kamen-SSHFS-Manager/releases/latest/download/Kamen.SSHFS.Manager.exe)** (Windows 10/11, 64-bit) and see
 [Install](#install).
 
-![Kamen SSHFS Manager main window with three mounted drives and their disk usage](images/main.jpg?v=00f4acab)
+![Kamen SSHFS Manager main window with three mounted drives and their disk usage](images/main.jpg?v=e061fcef)
 
 ## Install
 
@@ -69,7 +69,7 @@ From then on, updates come through **Update Now**.
 
 | New connection | Settings |
 |:---:|:---:|
-| ![Connection details form with Test Connection and Browse](images/new_connection.jpg?v=adfcab79) | ![Settings window with theme, startup, connections, drive, update and logging options](images/settings.jpg?v=7faa38b7) |
+| ![Connection details form with Test Connection and Browse](images/new_connection.jpg?v=adfcab79) | ![Settings window with theme, startup, connections, drive, update and logging options](images/settings.jpg?v=f88998ea) |
 
 ## Features
 
@@ -106,8 +106,8 @@ From then on, updates come through **Update Now**.
   (see [Tasks](#tasks))
 - Connect automatically when the app starts (per connection, on by default
   for new connections)
-- Start with Windows, minimized to the tray (on by default); auto-connect
-  retries for about a minute at login while the network comes up
+- Start with Windows, minimized to the tray (on by default); drives set to
+  connect automatically connect as soon as the network and the server are up
 - Dark and light themes
 - Debug log panel with Copy Log / Clear Log (can be turned off in Settings)
 - Checks for WinFsp and SSHFS-Win on startup and downloads and installs

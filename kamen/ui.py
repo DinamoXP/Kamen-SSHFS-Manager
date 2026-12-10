@@ -1721,8 +1721,7 @@ class SettingsDialog(tk.Toplevel):
         tk.Checkbutton(body, text="Start minimized to tray", variable=self.min_var,
                        **radio).pack(anchor="w", padx=(18, 0))
         note("Applies when Windows starts the app. Connections set to connect "
-             "automatically are retried for about a minute while the network "
-             "comes up.")
+             "automatically connect as soon as the network and their server are up.")
 
         section("Connections")
         row = tk.Frame(body, bg=BG)
