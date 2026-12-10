@@ -2961,16 +2961,15 @@ class App(tk.Tk):
                         for d in (pid_cache, cpu_last, active_at):
                             d.pop(drive, None)
                     if state == "hung":
-                        if now - active_at.get(drive, -1e9) < BUSY_GRACE_SECS:
+                        r = reach.get(drive)
+                        if r is None or now - r[0] >= SERVER_CHECK_SECS:
+                            r = reach[drive] = (now, server_reachable(conn))
+                        if not r[1]:
+                            state = "offline"  # restarting can't help; sshfs reconnects when it's back
+                        elif now - active_at.get(drive, -1e9) < BUSY_GRACE_SECS:
                             # Slow, but it moved data a moment ago: a big copy
                             # waiting on the server's disk. Never restart it.
                             state = "busy"
-                        else:
-                            r = reach.get(drive)
-                            if r is None or now - r[0] >= SERVER_CHECK_SECS:
-                                r = reach[drive] = (now, server_reachable(conn))
-                            if not r[1]:
-                                state = "offline"  # restarting can't help; sshfs reconnects when it's back
                     else:
                         reach.pop(drive, None)
                     if state == "unmounted" and cid in self._wait_online:
