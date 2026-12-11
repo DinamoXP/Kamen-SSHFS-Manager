@@ -144,7 +144,7 @@ From then on, updates come through **Update Now**.
 
 ## Groups and Search
 
-![Main window with connections in Home, Work and Clients groups, the Clients group folded, and the search box](images/groups.jpg?v=f71d74c5)
+![Main window with connections in Home, Work and Clients groups, the Clients group folded, and the search box](images/groups.jpg?v=0e586625)
 
 Give connections a **Group** in the Edit window (for example Home, Work or
 Clients), or right-click a card and choose **Move to Group...**. Connections
@@ -167,7 +167,7 @@ With 6 or more connections, a **Search** box shows in the header. Type part of
 a name, host, user, group or drive letter (for example `z:`) to show only the
 matching connections. **Ctrl+F** jumps to it and **Esc** clears it.
 
-![Search box with "server" typed: only Web Server and Media Server are shown](images/search.jpg?v=b1b24a71)
+![Search box with "server" typed: only Web Server and Media Server are shown](images/search.jpg?v=0450b298)
 
 **All Drives** > **Sort by Name**, **Sort by Drive Letter** or **Sort by
 Status** (connected first) puts each group in order once; Move Up / Move Down
