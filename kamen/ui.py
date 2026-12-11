@@ -2538,7 +2538,7 @@ class App(tk.Tk):
         # list, never the bar
         self._list_outer = outer
         self.cv = tk.Canvas(outer, bg=BG, highlightthickness=0, height=60)
-        sb = self._list_sb = DarkScrollbar(outer, command=self.cv.yview)
+        sb = self._list_sb = DarkScrollbar(outer, command=self.cv.yview, height=60)
         self.cv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self.cv.pack(side="left", fill="both", expand=True)
@@ -2776,7 +2776,7 @@ class App(tk.Tk):
             head = sum(w.winfo_reqwidth() for w in self._hdr.winfo_children()
                        if w.winfo_manager()) + 70
             need = max(need, head)
-            self.minsize(max(600, need), 240)
+            self.minsize(max(600, need), 150)
         self.after(100, fit)  # after Tk has worked out the new sizes
 
     def fit_height(self):
@@ -2792,9 +2792,10 @@ class App(tk.Tk):
             if self.state() == "zoomed":
                 return
             self.update_idletasks()
-            chrome = self.winfo_reqheight() - self.cv.winfo_reqheight()
+            # Everything but the list area (the list and its scrollbar)
+            chrome = self.winfo_reqheight() - self._list_outer.winfo_reqheight()
             h = chrome + self.lf.winfo_reqheight() + 10
-            h = max(240, min(h, int(self.winfo_screenheight() * 0.85)))
+            h = max(150, min(h, int(self.winfo_screenheight() * 0.85)))
             w = max(int(self.geometry().split("x")[0]), self.minsize()[0])
             self.geometry(f"{w}x{h}")
         self.after(120, fit)
