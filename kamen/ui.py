@@ -116,6 +116,39 @@ FONT_SMALL = ("Segoe UI", 9)
 
 FONT_MONO  = ("Consolas", 9)
 
+def style_dropdowns(root):
+    """Flat dark dropdowns (ttk.Combobox) that look like the text boxes. Windows'
+    own ttk theme ignores these colours, so use Tk's "clam" theme, which doesn't."""
+    st = ttk.Style(root)
+    st.theme_use("clam")
+    flat = dict(bordercolor=BG_INPUT, lightcolor=BG_INPUT, darkcolor=BG_INPUT)
+    st.configure("TCombobox", fieldbackground=BG_INPUT, background=BG_INPUT, foreground=FG,
+                 arrowcolor=FG_MUTED, insertcolor=FG, selectbackground=BG_INPUT,
+                 selectforeground=FG, padding=(5, 4), arrowsize=13, relief="flat", **flat)
+    st.map("TCombobox",
+           fieldbackground=[("disabled", BG), ("readonly", BG_INPUT)],
+           foreground=[("disabled", FG_MUTED), ("readonly", FG)],
+           background=[("active", BG_INPUT), ("pressed", BG_INPUT)],
+           arrowcolor=[("disabled", BORDER), ("active", FG), ("pressed", FG)],
+           bordercolor=[("focus", BG_INPUT)], lightcolor=[("focus", BG_INPUT)],
+           darkcolor=[("focus", BG_INPUT)],
+           selectbackground=[("focus", BG_INPUT)], selectforeground=[("focus", FG)])
+    # The list that drops down (a plain Tk listbox, set through the option
+    # database): flat, a thin border, blue for the item under the pointer
+    for key, value in (("background", BG_CARD), ("foreground", FG),
+                       ("selectBackground", ACCENT), ("selectForeground", "white"),
+                       ("font", FONT), ("borderWidth", 0), ("relief", "flat"),
+                       ("selectBorderWidth", 0), ("activeStyle", "none"),
+                       ("highlightThickness", 1), ("highlightBackground", BORDER),
+                       ("highlightColor", BORDER)):
+        root.option_add(f"*TCombobox*Listbox.{key}", value)
+    st.configure("ComboboxPopdownFrame", background=BG_CARD, relief="flat", borderwidth=0)
+    # Its scrollbar (long lists, e.g. drive letters)
+    st.configure("Vertical.TScrollbar", background=BORDER, troughcolor=BG_CARD,
+                 arrowcolor=FG_MUTED, relief="flat", arrowsize=12, **dict(
+                     bordercolor=BG_CARD, lightcolor=BORDER, darkcolor=BORDER))
+    st.map("Vertical.TScrollbar", background=[("active", FG_MUTED)])
+
 def _prompt_names_key(prompt, key_path):
     """Is this "Enter passphrase for key '<path>':" prompt about key_path?
     OpenSSH cuts the path in the prompt after 100 characters, so a long path
@@ -236,6 +269,27 @@ def _tile_image(size, fill, outline, radius=12):
             (ss // 2, ss // 2, S - 1 - ss // 2, S - 1 - ss // 2), radius=radius * ss,
             fill=fill, outline=outline, width=round(1.5 * ss))
         _tiles[key] = ImageTk.PhotoImage(img.resize((size, size), Image.LANCZOS))
+    return _tiles[key]
+
+def _badge_image(n, fill, size=15):
+    """Round count badge (like a phone's notification badge): a smooth circle,
+    or a pill for 2+ digits, with the number in white. Drawn large, scaled down."""
+    text = str(n) if n < 100 else "99+"
+    key = ("badge", text, fill, size)
+    if key not in _tiles:
+        from PIL import Image, ImageDraw, ImageFont, ImageTk
+        ss = 8
+        H = size * ss
+        W = H if len(text) == 1 else H + (len(text) - 1) * 5 * ss
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle((0, 0, W - 1, H - 1), radius=H // 2, fill=fill)
+        try:
+            font = ImageFont.truetype("segoeuib.ttf", int(H * 0.66))
+        except OSError:
+            font = ImageFont.load_default()
+        d.text((W / 2, H / 2), text, fill="white", font=font, anchor="mm")
+        _tiles[key] = ImageTk.PhotoImage(img.resize((W // ss, size), Image.LANCZOS))
     return _tiles[key]
 
 def _usage_color(used):
@@ -368,6 +422,30 @@ def mk_btn(parent, text, cmd, bg=None, fg=None, width=None, active_fg=None):
     b.bind("<Enter>", on_enter)
     b.bind("<Leave>", on_leave)
     return b
+
+ICON_FONT = ("Segoe MDL2 Assets", 11)
+ICON_SSH, ICON_TUNNEL, ICON_EDIT, ICON_DELETE = "\ue756", "\ue71b", "\ue70f", "\ue74d"
+
+def mk_icon_btn(parent, glyph, cmd, tip, bg=None):
+    """Square-ish icon button (Segoe MDL2 glyph, built into Windows 10/11)
+    with a tooltip, the same height as the text buttons beside it."""
+    b = mk_btn(parent, glyph, cmd, bg=bg)
+    b.configure(font=ICON_FONT, width=3, pady=_icon_pady(parent))
+    Tooltip(b, tip, delay=400)
+    return b
+
+_ICON_PADY = []
+
+def _icon_pady(parent):
+    """Vertical padding that makes an icon button as tall as a text one
+    (measured once: Tk's button height isn't just the font's line height)."""
+    if not _ICON_PADY:
+        t = tk.Button(parent, text="Ag", font=FONT, padx=10, pady=4, bd=0)
+        i = tk.Button(parent, text=ICON_EDIT, font=ICON_FONT, padx=10, pady=4, bd=0)
+        diff = t.winfo_reqheight() - i.winfo_reqheight()
+        t.destroy(); i.destroy()
+        _ICON_PADY.append(max(0, 4 + (diff + 1) // 2))
+    return _ICON_PADY[0]
 
 def mk_entry(parent, show=None, width=28):
     e = tk.Entry(parent, bg=BG_INPUT, fg=FG, insertbackground=FG,
@@ -626,6 +704,118 @@ def _blend(c1, c2, t):
     b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
     return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
 
+SEARCH_FROM = 6  # show the search box from this many connections
+
+def _matches(conn, query):
+    """Search box: does the connection's name, host, user or drive letter
+    contain the text? ("z", "z:" and "z:\\" all find drive Z:.)"""
+    q = query.lower().rstrip("\\")
+    if q.rstrip(":") == conn.get("drive_letter", "").lower().rstrip(":"):
+        return True
+    fields = (conn.get("name", ""), conn.get("host", ""), conn.get("user", ""),
+              conn.get("group", ""))
+    return any(q in f.lower() for f in fields)
+
+class NameDialog(tk.Toplevel):
+    """Ask for a short name (new or renamed group). Calls on_done(name) with
+    the cleaned-up name; nothing on Cancel or an empty name."""
+
+    def __init__(self, parent, title, text, value, on_done, ok="Save"):
+        super().__init__(parent)
+        self.withdraw()
+        self.on_done = on_done
+        self.title(title)
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        self.transient(parent)
+        mk_label(self, title, font=FONT_LARGE).pack(anchor="w", padx=20, pady=(16, 2))
+        mk_label(self, text, fg=FG_MUTED, font=FONT_SMALL, justify="left",
+                 wraplength=340).pack(anchor="w", padx=20, pady=(0, 8))
+        self.entry = mk_entry(self, width=36)
+        self.entry.insert(0, value)
+        self.entry.select_range(0, "end")
+        self.entry.pack(fill="x", padx=20)
+        self.entry.bind("<Return>", lambda e: self._ok())
+        self.bind("<Escape>", lambda e: self.destroy())
+        bar = tk.Frame(self, bg=BG)
+        bar.pack(fill="x", padx=20, pady=(14, 16))
+        mk_btn(bar, ok, self._ok, bg=ACCENT).pack(side="right", padx=(6, 0))
+        mk_btn(bar, "Cancel", self.destroy).pack(side="right")
+        self.minsize(360, 0)
+        show_centered(self, parent)
+        self.entry.focus_set()
+
+    def _ok(self):
+        name = " ".join(self.entry.get().split())
+        self.destroy()
+        if name:
+            self.on_done(name)
+
+class GroupHeader(tk.Frame):
+    """Heading above a group's cards: click to fold or unfold it; Connect all
+    and Disconnect all act on just this group; right-click for the rest."""
+
+    def __init__(self, parent, group, mgr):
+        super().__init__(parent, bg=BG, cursor="hand2")
+        self.group, self.mgr = group, mgr
+        self.arrow = mk_label(self, "\ue70d", fg=FG_MUTED, font=("Segoe MDL2 Assets", 8))
+        self.arrow.pack(side="left", padx=(2, 8))
+        self.name = mk_label(self, group, font=FONT_BOLD)
+        self.name.pack(side="left")
+        self.summary = mk_label(self, "", fg=FG_MUTED, font=FONT_SMALL)
+        self.summary.pack(side="left", padx=(10, 0))
+        self.attention = mk_label(self, "", fg=WARNING, font=FONT_SMALL)
+        self.attention.pack(side="left")
+        self.links = []
+        for text, cmd, hover in (("Disconnect all", lambda: mgr._disconnect_all(self._conns()), DANGER),
+                                 ("Connect all", lambda: mgr._connect_all(self._conns()), ACCENT)):
+            link = mk_label(self, text, fg=FG_MUTED, font=FONT_SMALL, cursor="hand2")
+            link.pack(side="right", padx=(12, 2))
+            link.bind("<Button-1>", lambda e, c=cmd: c())
+            link.bind("<Enter>", lambda e, l=link, h=hover: l.configure(fg=h))
+            link.bind("<Leave>", lambda e, l=link: l.configure(fg=FG_MUTED))
+            self.links.append(link)
+        for w in (self, self.arrow, self.name, self.summary, self.attention):
+            w.bind("<Button-1>", lambda e: mgr.toggle_group(group))
+        for w in [self, self.arrow, self.name, self.summary, self.attention] + self.links:
+            w.bind("<Button-3>", self._menu)
+        # A thin line under the heading
+        tk.Frame(self, bg=BORDER, height=1).place(relx=0, rely=1.0, relwidth=1.0, anchor="sw")
+
+    def _conns(self):
+        return [c for c in self.mgr._connections if c.get("group", "") == self.group]
+
+    def _menu(self, event):
+        mgr, g = self.mgr, self.group
+        names = [n for n, _ in mgr.grouped() if n]
+        i = names.index(g)
+        on = lambda ok: None if ok else False
+        DropMenu(self, [
+            ("Rename Group...", None, lambda: mgr.ask_rename_group(g)),
+            ("Ungroup", None, lambda: mgr.ungroup(g)),
+            ("-", None, None),
+            ("Move Group Up", on(i > 0), lambda: mgr.move_group(g, -1)),
+            ("Move Group Down", on(i < len(names) - 1), lambda: mgr.move_group(g, 1)),
+            ("-", None, None),
+            ("Connect all", None, lambda: mgr._connect_all(self._conns())),
+            ("Disconnect all", None, lambda: mgr._disconnect_all(self._conns())),
+        ], at=(event.x_root, event.y_root))
+
+    def set_folded(self, folded):
+        self.arrow.configure(text="\ue76c" if folded else "\ue70d")  # chevron right / down
+
+    def update_summary(self):
+        conns = self._conns()
+        cards = [self.mgr._cards.get(c["id"]) for c in conns]
+        sts = [c._status for c in cards if c]
+        up = sum(s in ("connected", "busy") for s in sts)
+        text = f"{len(conns)} drive{'s' * (len(conns) != 1)}"
+        if up:
+            text += f"  ·  {up} connected"
+        bad = sum(s in ("hung", "offline", "foreign", "error") for s in sts)
+        self.summary.configure(text=text + ("  ·  " if bad else ""))
+        self.attention.configure(text=f"{bad} need{'s' * (bad == 1)} attention" if bad else "")
+
 class Card(tk.Frame):
     def __init__(self, parent, conn, mgr):
         super().__init__(parent, bg=BG_CARD,
@@ -674,63 +864,78 @@ class Card(tk.Frame):
         self.lbl_drive = mk_label(host_row, "", fg=WARNING, font=FONT_SMALL, anchor="w")
         self.lbl_drive.pack(side="left", padx=(8, 0))  # "not responding" when hung
 
-        mk_btn(bf, "SSH", self._ssh, bg=SSH_BG).pack(side="left", padx=3)
-        self.btn_tun = mk_btn(bf, "Tunnels", lambda: self.mgr.open_tunnels(self.conn["id"]))
+        mk_icon_btn(bf, ICON_SSH, self._ssh, "SSH terminal", bg=SSH_BG).pack(side="left", padx=3)
+        self.btn_tun = mk_icon_btn(bf, ICON_TUNNEL, lambda: self.mgr.open_tunnels(self.conn["id"]),
+                                   "Tunnels (right-click to open one)")
         self.btn_tun.pack(side="left", padx=3)
         self.btn_tun.bind("<Button-3>", lambda e: self.mgr.tunnel_menu(self.conn["id"], self.btn_tun))
+        # Running tunnels: a round count on the icon's top-right corner. A sibling
+        # placed on top, not a child: Windows paints a button over its children.
+        self.tun_badge = tk.Label(bf, bd=0, padx=0, pady=0, cursor="hand2",
+                                  bg=self.btn_tun.cget("bg"))
+        self.tun_badge._no_card_menu = True
+        # Its corners take the button's colour, which changes on hover
+        follow = lambda e: self.after_idle(
+            lambda: self.tun_badge.winfo_exists() and
+            self.tun_badge.configure(bg=self.btn_tun.cget("bg")))
+        for ev in ("<Enter>", "<Leave>"):
+            self.btn_tun.bind(ev, follow, add="+")
+        self.tun_badge.bind("<Button-1>", lambda e: self.btn_tun.invoke())
+        self.tun_badge.bind("<Button-3>", lambda e: self.mgr.tunnel_menu(self.conn["id"], self.btn_tun))
         self.update_tunnel_count()
-        self.btn_con = mk_btn(bf, "Connect", self._toggle, bg=ACCENT, fg="white")
+        # Fixed width so the buttons line up from card to card
+        self.btn_con = mk_btn(bf, "Connect", self._toggle, bg=ACCENT, fg="white", width=12)
         # Keep text white even when disabled (e.g. during "Connecting...")
         self.btn_con.configure(disabledforeground="white")
         self.btn_con.pack(side="left", padx=3)
         self.btn_kill = mk_btn(bf, "Kill", self._kill, bg=DANGER)  # shown only when hung
-        mk_btn(bf, "Edit", self._edit).pack(side="left", padx=3)
-        mk_btn(bf, "✕", self._delete).pack(side="left", padx=3)
+        mk_icon_btn(bf, ICON_EDIT, self._edit, "Edit").pack(side="left", padx=3)
+        mk_icon_btn(bf, ICON_DELETE, self._delete, "Delete").pack(side="left", padx=3)
         self._bind_menu(self)
 
     def _bind_menu(self, widget):
         """Right-click anywhere on the card (except its buttons) for more actions."""
-        if not isinstance(widget, tk.Button):
-            widget.bind("<Button-3>", self._show_menu, add="+")
+        if isinstance(widget, tk.Button) or getattr(widget, "_no_card_menu", False):
+            return  # nor the tunnel count on its button
+        widget.bind("<Button-3>", self._show_menu, add="+")
         for child in widget.winfo_children():
             self._bind_menu(child)
 
     def _show_menu(self, event):
-        menu = tk.Menu(self, tearoff=0, bg=BG_CARD, fg=FG, activebackground=ACCENT,
-                       activeforeground="white", disabledforeground=FG_MUTED,
-                       bd=0, font=FONT)
-        st = self._status
+        st, cid = self._status, self.conn["id"]
+        on = lambda ok: None if ok else False
+        items = []
         if st == "hung":
-            menu.add_command(label="Restart", command=self._restart)
-            menu.add_command(label="Kill", command=self._kill)
+            items += [("Restart", None, self._restart), ("Kill", None, self._kill)]
         elif st in ("connected", "busy"):
-            menu.add_command(label="Disconnect", command=self._disconnect)
+            items.append(("Disconnect", None, self._disconnect))
         elif st == "offline":
-            menu.add_command(label="Disconnect", command=lambda: self.mgr.stop_waiting(self.conn["id"]))
+            items.append(("Disconnect", None, lambda: self.mgr.stop_waiting(cid)))
         elif st == "foreign":
-            menu.add_command(label="Change Letter...", command=self._toggle)
+            items.append(("Change Letter...", None, self._toggle))
         else:
-            menu.add_command(label="Connect", command=self._connect,
-                             state="normal" if st in ("disconnected", "error") else "disabled")
-        menu.add_command(label="Open in Explorer", command=self._open,
-                         state="normal" if st == "connected" else "disabled")
-        menu.add_command(label="SSH terminal", command=self._ssh)
-        menu.add_command(label="Tunnels...", command=lambda: self.mgr.open_tunnels(self.conn["id"]))
-        menu.add_separator()
-        menu.add_command(label="Edit...", command=self._edit)
-        menu.add_command(label="Duplicate", command=lambda: self.mgr.duplicate_connection(self.conn["id"]))
-        menu.add_command(label="Delete", command=self._delete)
-        menu.add_separator()
-        ids = [c["id"] for c in self.mgr._connections]
-        i, last, cid = ids.index(self.conn["id"]), len(ids) - 1, self.conn["id"]
-        for label, to, ok in (("Move to Top", 0, i > 0), ("Move Up", i - 1, i > 0),
-                              ("Move Down", i + 1, i < last), ("Move to Bottom", last, i < last)):
-            menu.add_command(label=label, state="normal" if ok else "disabled",
-                             command=lambda to=to: self.mgr.move_connection(cid, to))
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+            items.append(("Connect", on(st in ("disconnected", "error")), self._connect))
+        n = self.mgr.tunnels.running_count(cid)
+        items += [("Open in Explorer", on(st == "connected"), self._open),
+                  ("SSH terminal", None, self._ssh),
+                  ("Tunnels...", n or None, lambda: self.mgr.open_tunnels(cid)),
+                  ("-", None, None),
+                  ("Edit...", None, self._edit),
+                  ("Duplicate", None, lambda: self.mgr.duplicate_connection(cid)),
+                  ("Move to Group...", None,
+                   lambda: self.mgr.group_menu(cid, self, (event.x_root, event.y_root))),
+                  ("Delete", None, self._delete),
+                  ("-", None, None)]
+        # Moves stay inside the card's group
+        conns = self.mgr._connections
+        ids = [c["id"] for c in conns]
+        sib = [c["id"] for c in conns if c.get("group", "") == self.conn.get("group", "")]
+        j, last = sib.index(cid), len(sib) - 1
+        pos = lambda k: ids.index(sib[k])
+        for label, k, ok in (("Move to Top", 0, j > 0), ("Move Up", j - 1, j > 0),
+                             ("Move Down", j + 1, j < last), ("Move to Bottom", last, j < last)):
+            items.append((label, on(ok), lambda k=k: self.mgr.move_connection(cid, pos(k))))
+        DropMenu(self, items, at=(event.x_root, event.y_root))
 
     def set_space(self, space, ping=None):
         text = ""
@@ -772,7 +977,14 @@ class Card(tk.Frame):
 
     def update_tunnel_count(self):
         n = self.mgr.tunnels.running_count(self.conn["id"])
-        self.btn_tun.configure(text=f"Tunnels ({n})" if n else "Tunnels")
+        # Green icon while any tunnel runs, plus the count
+        self.btn_tun.configure(fg=SUCCESS if n else FG)
+        if n:
+            self.tun_badge.configure(image=_badge_image(n, DANGER))
+            self.tun_badge.place(in_=self.btn_tun, relx=0.5, rely=0.5, x=10, y=-7, anchor="center")
+            self.tun_badge.lift()
+        else:
+            self.tun_badge.place_forget()
 
     def _host_part(self):
         c = self.conn
@@ -827,6 +1039,7 @@ class Card(tk.Frame):
             self.lbl_drive.configure(text="", fg=WARNING)
             self.btn_kill.pack_forget()
         self.mgr.fit_width()
+        self.mgr.group_changed(self.conn.get("group", ""))
         if status == "foreign":
             self.btn_con.configure(text="Change Letter", bg=WARNING, fg="white", state="normal")
         elif status == "hung":
@@ -971,12 +1184,20 @@ class EditDialog(tk.Toplevel):
             return e
 
         lbl("Name", 0);         self.e_name   = entry(0)
-        lbl("Host", 1);         self.e_host   = entry(1)
-        lbl("Port", 2);         self.e_port   = entry(2, width=8)
-        lbl("Username", 3);     self.e_user   = entry(3)
-        lbl("Remote Path", 4)
+        lbl("Group", 1)
+        groups = sorted({c.get("group", "") for c in getattr(self.master, "_connections", [])} - {""},
+                        key=str.lower)
+        self.group_var = tk.StringVar(value=self.conn.get("group", ""))
+        gcb = ttk.Combobox(form, textvariable=self.group_var, values=groups)
+        gcb.grid(row=1, column=1, sticky="ew", padx=(0, 14), pady=5)
+        Tooltip(gcb, "Optional, e.g. Home, Work or Clients. Connections with the same\n"
+                     "group are shown together under one heading. Leave empty for none.")
+        lbl("Host", 2);         self.e_host   = entry(2)
+        lbl("Port", 3);         self.e_port   = entry(3, width=8)
+        lbl("Username", 4);     self.e_user   = entry(4)
+        lbl("Remote Path", 5)
         rf = tk.Frame(form, bg=BG)
-        rf.grid(row=4, column=1, sticky="ew", padx=(0,14), pady=5)
+        rf.grid(row=5, column=1, sticky="ew", padx=(0,14), pady=5)
         rf.columnconfigure(0, weight=1)
         self.e_remote = mk_entry(rf, width=20)
         self.e_remote.grid(row=0, column=0, sticky="ew")
@@ -988,7 +1209,7 @@ class EditDialog(tk.Toplevel):
                       "Test Connection to browse folders on the server.",
                  bg=BG, fg=FG_MUTED, font=("Segoe UI", 8), anchor="w",
                  justify="left", wraplength=400)
-        self.lbl_remote_note.grid(row=5, column=0, columnspan=2, sticky="w",
+        self.lbl_remote_note.grid(row=6, column=0, columnspan=2, sticky="w",
                                   padx=(14, 14), pady=(0, 4))
 
         self.e_name.insert(0,   self.conn.get("name",""))
@@ -998,7 +1219,7 @@ class EditDialog(tk.Toplevel):
         self.e_remote.insert(0, self.conn.get("remote_path","/"))
 
         # Drive
-        lbl("Drive Letter", 6)
+        lbl("Drive Letter", 7)
 
         # Collect drive letters claimed by *other* saved connections, and
         # detect whether this is an existing saved connection or a new one.
@@ -1038,7 +1259,7 @@ class EditDialog(tk.Toplevel):
             current_drive = (unclaimed or list(reversed(all_letters)) or ["Z:"])[0]
 
         drive_row = tk.Frame(form, bg=BG)
-        drive_row.grid(row=6, column=1, sticky="ew", padx=(0,14), pady=5)
+        drive_row.grid(row=7, column=1, sticky="ew", padx=(0,14), pady=5)
         self.drive_var = tk.StringVar(value=current_drive)
         ttk.Combobox(drive_row, textvariable=self.drive_var, values=all_letters,
                      width=6, state="readonly").pack(side="left")
@@ -1062,10 +1283,10 @@ class EditDialog(tk.Toplevel):
         self.drive_var.trace_add("write", update_drive_status)
         update_drive_status()
         # Auth
-        lbl("Auth Method", 7)
+        lbl("Auth Method", 8)
         self.auth_var = tk.StringVar(value=self.conn.get("auth_type","password"))
         af = tk.Frame(form, bg=BG)
-        af.grid(row=7, column=1, sticky="w", pady=5)
+        af.grid(row=8, column=1, sticky="w", pady=5)
         for v, t in [("password","Password"),("key","Private Key"),("ask","Ask Each Time")]:
             tk.Radiobutton(af, text=t, variable=self.auth_var, value=v,
                            bg=BG, fg=FG, selectcolor=BG_INPUT,
@@ -1074,17 +1295,17 @@ class EditDialog(tk.Toplevel):
 
         # Password
         self.lbl_pw = mk_label(form, "Password", fg=FG_MUTED, font=FONT_SMALL)
-        self.lbl_pw.grid(row=8, column=0, sticky="e", padx=(14,8), pady=5)
+        self.lbl_pw.grid(row=9, column=0, sticky="e", padx=(14,8), pady=5)
         self.e_pass = mk_entry(form, show="●")
         add_reveal(self.e_pass)
-        self.e_pass.grid(row=8, column=1, sticky="ew", padx=(0,14), pady=5)
+        self.e_pass.grid(row=9, column=1, sticky="ew", padx=(0,14), pady=5)
         self.e_pass.insert(0, self.conn.get("password",""))
 
         # Key
         self.lbl_key = mk_label(form, "Key File", fg=FG_MUTED, font=FONT_SMALL)
-        self.lbl_key.grid(row=9, column=0, sticky="e", padx=(14,8), pady=5)
+        self.lbl_key.grid(row=10, column=0, sticky="e", padx=(14,8), pady=5)
         kf = tk.Frame(form, bg=BG)
-        kf.grid(row=9, column=1, sticky="ew", padx=(0,14), pady=5)
+        kf.grid(row=10, column=1, sticky="ew", padx=(0,14), pady=5)
         kf.columnconfigure(0, weight=1)
         self.e_key = mk_entry(kf, width=20)
         self.e_key.grid(row=0, column=0, sticky="ew")
@@ -1094,9 +1315,9 @@ class EditDialog(tk.Toplevel):
 
         # A private key may be encrypted. Remembering the passphrase is optional.
         self.lbl_pp = mk_label(form, "Passphrase", fg=FG_MUTED, font=FONT_SMALL)
-        self.lbl_pp.grid(row=10, column=0, sticky="e", padx=(14, 8), pady=5)
+        self.lbl_pp.grid(row=11, column=0, sticky="e", padx=(14, 8), pady=5)
         pp = tk.Frame(form, bg=BG)
-        pp.grid(row=10, column=1, sticky="ew", padx=(0, 14), pady=5)
+        pp.grid(row=11, column=1, sticky="ew", padx=(0, 14), pady=5)
         pp.columnconfigure(0, weight=1)
         self._pp = pp
         self.e_passphrase = mk_entry(pp, width=20, show="●")
@@ -1114,24 +1335,24 @@ class EditDialog(tk.Toplevel):
                              "Leave unchecked to use the passphrase only for this test.")
 
         # Extra args
-        lbl("Extra Args", 11)
-        self.e_extra = entry(11)
+        lbl("Extra Args", 12)
+        self.e_extra = entry(12)
         self.e_extra.insert(0, self.conn.get("extra_args",""))
 
         # Optional jump host (ProxyJump)
-        lbl("Jump Host", 12)
-        self.e_jump = entry(12)
+        lbl("Jump Host", 13)
+        self.e_jump = entry(13)
         self.e_jump.insert(0, self.conn.get("jump_host", ""))
         mk_label(form, "Optional: a server to connect through (user@host:port), with the "
                  "same login.",
                  fg=FG_MUTED, font=FONT_SMALL, wraplength=430, justify="left").grid(
-            row=13, column=0, columnspan=2, sticky="w", padx=(14, 14), pady=(0, 4))
+            row=14, column=0, columnspan=2, sticky="w", padx=(14, 14), pady=(0, 4))
 
         # Read/write (default) or read-only
-        lbl("Access", 14)
+        lbl("Access", 15)
         self.ro_var = tk.BooleanVar(value=self.conn.get("read_only", False))
         rf = tk.Frame(form, bg=BG)
-        rf.grid(row=14, column=1, sticky="w", pady=5)
+        rf.grid(row=15, column=1, sticky="w", pady=5)
         for v, t in [(False, "Read/Write"), (True, "Read-only")]:
             tk.Radiobutton(rf, text=t, variable=self.ro_var, value=v,
                            bg=BG, fg=FG, selectcolor=BG_INPUT,
@@ -1140,9 +1361,9 @@ class EditDialog(tk.Toplevel):
 
         # Mount options (sshfs settings that used to need Extra Args)
         mk_label(form, "Options", fg=FG_MUTED, font=FONT_SMALL).grid(
-            row=15, column=0, sticky="ne", padx=(14, 8), pady=(7, 5))
+            row=16, column=0, sticky="ne", padx=(14, 8), pady=(7, 5))
         of = tk.Frame(form, bg=BG)
-        of.grid(row=15, column=1, sticky="w", pady=5)
+        of.grid(row=16, column=1, sticky="w", pady=5)
         self.opt_vars = {}
         for i, (key, text, _, _, tip) in enumerate(MOUNT_OPTIONS):
             var = self.opt_vars[key] = tk.BooleanVar(value=mount_option(self.conn, key))
@@ -1156,11 +1377,11 @@ class EditDialog(tk.Toplevel):
         # Separate sudo password (not the SSH password or key passphrase).
         self.lbl_sudo_password = mk_label(
             form, "Sudo Password", fg=FG_MUTED, font=FONT_SMALL)
-        self.lbl_sudo_password.grid(row=16, column=0, sticky="e",
+        self.lbl_sudo_password.grid(row=17, column=0, sticky="e",
                                     padx=(14, 8), pady=5)
         self.e_sudo_password = mk_entry(form, show="●")
         add_reveal(self.e_sudo_password)
-        self.e_sudo_password.grid(row=16, column=1, sticky="ew",
+        self.e_sudo_password.grid(row=17, column=1, sticky="ew",
                                   padx=(0, 14), pady=5)
         self.e_sudo_password.insert(0, self.conn.get("sudo_password", ""))
         Tooltip(self.e_sudo_password,
@@ -1173,7 +1394,7 @@ class EditDialog(tk.Toplevel):
         tk.Checkbutton(form, text="Connect automatically when the app starts", variable=self.auto_var,
                        bg=BG, fg=FG, selectcolor=BG_INPUT,
                        activebackground=BG, activeforeground=FG,
-                       font=FONT).grid(row=17, column=1, sticky="w", pady=(8, 0))
+                       font=FONT).grid(row=18, column=1, sticky="w", pady=(8, 0))
 
         # Verify host key
         self.verify_var = tk.BooleanVar(value=self.conn.get("verify_host_key", False))
@@ -1181,7 +1402,7 @@ class EditDialog(tk.Toplevel):
                        variable=self.verify_var,
                        bg=BG, fg=FG, selectcolor=BG_INPUT,
                        activebackground=BG, activeforeground=FG,
-                       font=FONT).grid(row=18, column=1, sticky="w", pady=(0, 8))
+                       font=FONT).grid(row=19, column=1, sticky="w", pady=(0, 8))
 
         self._auth_change()
 
@@ -1222,15 +1443,15 @@ class EditDialog(tk.Toplevel):
     def _auth_change(self):
         auth = self.auth_var.get()
         if auth == "password":
-            self.lbl_pw.grid(row=8, column=0, sticky="e", padx=(14,8), pady=5)
-            self.e_pass.grid(row=8, column=1, sticky="ew", padx=(0,14), pady=5)
+            self.lbl_pw.grid(row=9, column=0, sticky="e", padx=(14,8), pady=5)
+            self.e_pass.grid(row=9, column=1, sticky="ew", padx=(0,14), pady=5)
             self.lbl_key.grid_remove(); self._kf.grid_remove()
             self.lbl_pp.grid_remove(); self._pp.grid_remove()
         elif auth == "key":
-            self.lbl_key.grid(row=9, column=0, sticky="e", padx=(14,8), pady=5)
-            self._kf.grid(row=9, column=1, sticky="ew", padx=(0,14), pady=5)
-            self.lbl_pp.grid(row=10, column=0, sticky="e", padx=(14,8), pady=5)
-            self._pp.grid(row=10, column=1, sticky="ew", padx=(0,14), pady=5)
+            self.lbl_key.grid(row=10, column=0, sticky="e", padx=(14,8), pady=5)
+            self._kf.grid(row=10, column=1, sticky="ew", padx=(0,14), pady=5)
+            self.lbl_pp.grid(row=11, column=0, sticky="e", padx=(14,8), pady=5)
+            self._pp.grid(row=11, column=1, sticky="ew", padx=(0,14), pady=5)
             self.lbl_pw.grid_remove(); self.e_pass.grid_remove()
         else:
             self.lbl_pw.grid_remove();  self.e_pass.grid_remove()
@@ -1389,6 +1610,7 @@ class EditDialog(tk.Toplevel):
     def _save(self, apply=False):
         self.conn.update({
             "name":            self.e_name.get().strip() or "Unnamed",
+            "group":           " ".join(self.group_var.get().split()),
             "host":            self.e_host.get().strip(),
             "port":            int(self.e_port.get().strip() or 22),
             "user":            self.e_user.get().strip(),
@@ -1952,10 +2174,13 @@ class DropMenu(tk.Toplevel):
     """Dropdown under a button, drawn in the app's theme (a native tk.Menu
     ignores most of it). items: (label, count, command); a count of 0 shows
     the item greyed out, None shows no count. The count can also be a short
-    text (e.g. "running"). Closes on a click elsewhere, Escape or focus loss."""
+    text (e.g. "running"); False greys it out without a count.
+    Closes on a click elsewhere, Escape or focus loss.
+    at=(x_root, y_root) opens it at that point instead (right-click menus)."""
 
-    def __init__(self, button, items):
+    def __init__(self, button, items, at=None):
         super().__init__(button)
+        self._owner = button.winfo_toplevel()
         self.overrideredirect(True)
         self.attributes("-topmost", True)  # never behind the window it belongs to
         self.configure(bg=BORDER)
@@ -1971,7 +2196,7 @@ class DropMenu(tk.Toplevel):
             name = tk.Label(row, text=label, bg=BG_CARD, fg=FG if on else FG_MUTED,
                             font=FONT, anchor="w", padx=12, pady=7)
             name.pack(side="left", fill="x", expand=True)
-            num = tk.Label(row, text="" if count is None else str(count), bg=BG_CARD,
+            num = tk.Label(row, text="" if count is None or count is False else str(count), bg=BG_CARD,
                            fg=FG_MUTED, font=FONT_SMALL, padx=12)
             num.pack(side="right")
             if not on:
@@ -1990,25 +2215,57 @@ class DropMenu(tk.Toplevel):
                 w.bind("<Leave>", leave)
                 w.bind("<Button-1>", lambda e, c=command: self._pick(c))
         self.update_idletasks()
-        width = max(button.winfo_width(), self.winfo_reqwidth())
-        x = button.winfo_rootx() + button.winfo_width() - width  # right-aligned
-        self.geometry(f"{width}x{self.winfo_reqheight()}+{x}+{button.winfo_rooty() + button.winfo_height() + 2}")
+        height = self.winfo_reqheight()
+        if at:
+            width = self.winfo_reqwidth()
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            x, y = at
+            if x + width > sw:
+                x -= width
+            if y + height > sh - 40:  # keep clear of the taskbar
+                y -= height
+            x, y = max(0, x), max(0, y)
+        else:
+            width = max(button.winfo_width(), self.winfo_reqwidth())
+            x = button.winfo_rootx() + button.winfo_width() - width  # right-aligned
+            y = button.winfo_rooty() + button.winfo_height() + 2
+        self.geometry(f"{width}x{height}+{x}+{y}")
         self.bind("<Escape>", lambda e: self.destroy())
         # Clicks anywhere in the app come here while it's open; one outside the
         # dropdown closes it. Switching to another program closes it too.
+        # A right-click outside also opens the menu of whatever is under it.
         self.bind("<Button-1>", self._click)
+        self.bind("<Button-3>", self._right_click)
         self.bind("<FocusOut>", lambda e: self.after(50, self._lost_focus))
+        self._opened = time.monotonic()
         self.focus_force()
         self.grab_set()
 
-    def _click(self, e):
-        if not self.winfo_exists():
-            return
+    def _outside(self, e):
         x, y = self.winfo_rootx(), self.winfo_rooty()
-        if not (x <= e.x_root < x + self.winfo_width() and y <= e.y_root < y + self.winfo_height()):
+        return not (x <= e.x_root < x + self.winfo_width() and y <= e.y_root < y + self.winfo_height())
+
+    def _click(self, e):
+        if self.winfo_exists() and self._outside(e):
             self.destroy()
 
+    def _right_click(self, e):
+        if not self.winfo_exists() or not self._outside(e):
+            return
+        owner, rx, ry = self._owner, e.x_root, e.y_root
+        self.destroy()
+        def reopen():
+            w = owner.winfo_containing(rx, ry)
+            if w is not None and w.winfo_toplevel() is owner:
+                w.event_generate("<Button-3>", rootx=rx, rooty=ry,
+                                 x=rx - w.winfo_rootx(), y=ry - w.winfo_rooty())
+        owner.after(10, reopen)
+
     def _lost_focus(self):
+        # Not right after opening: one menu replacing another (right-click on
+        # the next card) can briefly leave nothing focused
+        if time.monotonic() - self._opened < 0.3:
+            return
         if self.winfo_exists() and self.focus_get() is None:
             self.destroy()
 
@@ -2134,11 +2391,14 @@ class App(tk.Tk):
         self.geometry("700x540")
         self.minsize(600,400)
         self.configure(bg=BG)
+        style_dropdowns(self)
         # Replace default Tk feather with the K monogram
         self._set_window_icon()
         self._connections = load_connections()
         self._cards = {}
         self._fit_pending = False
+        self._fit_h_pending = False
+        self._fitted_count = None
         self._ping = {}  # connection id -> last ping in ms (None: no answer)
         # drive -> "mounted" / "unmounted" / "hung" / "busy" / "offline" / "waiting" /
         # "foreign", set by the poll worker
@@ -2225,6 +2485,37 @@ class App(tk.Tk):
         hver = mk_label(hdr, f"v{APP_VERSION}", fg=FG_MUTED, font=FONT_SMALL)
         hver.pack(side="left", padx=(8, 0), pady=(6, 0))
         Tooltip(hver, build_info())
+        # Search box: shown once there are SEARCH_FROM connections or more
+        self._search_on = False
+        self._search_var = tk.StringVar()
+        box = self._search_box = tk.Frame(hdr, bg=BG_INPUT)
+        tk.Label(box, text="\ue721", font=("Segoe MDL2 Assets", 9), bg=BG_INPUT,
+                 fg=FG_MUTED).pack(side="left", padx=(8, 4))
+        self._search = tk.Entry(box, textvariable=self._search_var, bg=BG_INPUT, fg=FG,
+                                insertbackground=FG, relief="flat", bd=0, font=FONT, width=16)
+        self._search.pack(side="left", ipady=4, padx=(0, 4))
+        # Clear button, shown while there's text
+        clear = tk.Label(box, text="", font=FONT_SMALL, bg=BG_INPUT,
+                         fg=FG_MUTED, cursor="hand2", width=2)
+        clear.pack(side="left", padx=(0, 6))
+        clear.bind("<Button-1>", lambda e: self._search_var.set(""))
+        clear.bind("<Enter>", lambda e: clear.configure(fg=FG))
+        clear.bind("<Leave>", lambda e: clear.configure(fg=FG_MUTED))
+        Tooltip(box, "Search by name, host, user or drive letter (Ctrl+F)")
+        hint = tk.Label(box, text="Search", bg=BG_INPUT, fg=FG_MUTED, font=FONT, cursor="xterm")
+        hint.place(in_=self._search, x=1, rely=0.5, anchor="w")
+        hint.bind("<Button-1>", lambda e: self._search.focus_set())
+        def changed(*_):
+            if self._search_var.get():
+                hint.place_forget()
+                clear.configure(text="\u2715")
+            else:
+                hint.place(in_=self._search, x=1, rely=0.5, anchor="w")
+                clear.configure(text="")
+            self._layout()
+        self._search_var.trace_add("write", changed)
+        self._search.bind("<Escape>", lambda e: self._search_var.set(""))
+        self.bind("<Control-f>", lambda e: self._search_on and self._search.focus_set())
         mk_btn(hdr, "⚙ Settings", self._open_settings,
                bg=ACCENT).pack(side="right", padx=(4, 12), pady=10)
         mk_btn(hdr, "Tasks", self.open_tasks, bg=BG_INPUT, fg=FG).pack(side="right", padx=4, pady=10)
@@ -2243,8 +2534,10 @@ class App(tk.Tk):
 
         # Scrollable list
         outer = tk.Frame(self, bg=BG)
-        outer.pack(fill="both", expand=True)
-        self.cv = tk.Canvas(outer, bg=BG, highlightthickness=0)
+        # Packed after the bottom bar (below), so a short window shrinks the
+        # list, never the bar
+        self._list_outer = outer
+        self.cv = tk.Canvas(outer, bg=BG, highlightthickness=0, height=60)
         sb = self._list_sb = DarkScrollbar(outer, command=self.cv.yview)
         self.cv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
@@ -2262,6 +2555,7 @@ class App(tk.Tk):
         # Single bottom bar: [Debug Log] [Clear Log] ........ [Tray] [Exit]
         bar = tk.Frame(self, bg=BG_HEAD, height=42)
         bar.pack(fill="x", side="bottom")
+        outer.pack(fill="both", expand=True)
         bar.pack_propagate(False)
 
         # Right side: Exit, then Minimize to Tray (packed right->left)
@@ -2313,7 +2607,7 @@ class App(tk.Tk):
     def _toggle_log(self):
         self._log_visible = not self._log_visible
         if self._log_visible:
-            self.log_frame.pack(fill="x", side="bottom")
+            self.log_frame.pack(fill="x", side="bottom", before=self._list_outer)
             self._log_btn.configure(text="▲  Debug Log")
             # Place Clear Log right after Debug Log
             self._clear_btn.pack(side="left", padx=10, after=self._log_btn)
@@ -2325,6 +2619,7 @@ class App(tk.Tk):
             self._clear_btn.pack_forget()
             self._copy_btn.pack_forget()
             self._logfile_btn.pack_forget()
+        self.fit_height()
 
     def check_requirements(self, log_missing=True):
         """Detect WinFsp / SSHFS-Win and show or hide the warning banner.
@@ -2355,6 +2650,7 @@ class App(tk.Tk):
                lambda: self.show_requirements_dialog(missing_requirements()),
                bg=SUCCESS).pack(side="right", padx=4, pady=8)
         self._req_banner.pack(fill="x", side="top", after=self._hdr)
+        self.fit_height()
 
         for name, url in (missing if log_missing else []):
             self.log(f"[WARN] {name} not installed - download: {url}\n")
@@ -2385,13 +2681,84 @@ class App(tk.Tk):
                 w.destroy()
         self._cards.clear()
         if not self._connections:
+            self._group_heads = {}
+            self._show_search(False)
+            self.empty.configure(text="No connections yet.\nClick '+ Add Connection' to get started.")
             self.empty.pack(pady=60); return
         self.empty.pack_forget()
-        for conn in self._connections:
-            c = Card(self.lf, conn, self)
-            c.pack(fill="x", padx=14, pady=6)
-            self._cards[conn["id"]] = c
+        self._group_heads = {}
+        for group, conns in self.grouped():
+            if group:
+                self._group_heads[group] = GroupHeader(self.lf, group, self)
+            for conn in conns:
+                self._cards[conn["id"]] = Card(self.lf, conn, self)
+        self._show_search(len(self._connections) >= SEARCH_FROM)
+        self._layout()
         self.fit_width()
+        shape = (len(self._cards), len(self._group_heads))
+        if shape != self._fitted_count:
+            self._fitted_count = shape
+            self.fit_height()
+
+    def grouped(self):
+        """[(group, connections)] in the order shown: connections without a
+        group first, then each group in the order it first appears."""
+        groups = {"": []}
+        for c in self._connections:
+            groups.setdefault(c.get("group", ""), []).append(c)
+        return [(g, cs) for g, cs in groups.items() if cs]
+
+    def _layout(self):
+        """Pack the group headings and cards: folded groups show only their
+        heading, and while searching only the matching cards show."""
+        for w in self.lf.winfo_children():
+            w.pack_forget()
+        query = self._search_var.get().strip().lower() if self._search_on else ""
+        folded = set(self._settings.get("collapsed_groups", []))
+        shown = 0
+        for group, conns in self.grouped():
+            if query:
+                conns = [c for c in conns if _matches(c, query)]
+                if not conns:
+                    continue
+            head = self._group_heads.get(group)
+            if head:
+                head.set_folded(group in folded and not query)
+                head.update_summary()
+                head.pack(fill="x", padx=14, pady=(10 if shown else 4, 0))
+                if group in folded and not query:
+                    shown += 1
+                    continue
+            for conn in conns:
+                self._cards[conn["id"]].pack(fill="x", padx=14, pady=6)
+                shown += 1
+        if not shown:
+            self.empty.configure(text=f"Nothing matches '{query}'." if query else
+                                 "No connections yet.\nClick '+ Add Connection' to get started.")
+            self.empty.pack(pady=60)
+        self.cv.yview_moveto(0)
+
+    def toggle_group(self, group):
+        folded = set(self._settings.get("collapsed_groups", []))
+        folded ^= {group}
+        self._settings["collapsed_groups"] = sorted(folded)
+        self._save_settings_quietly()
+        self._layout()
+        self.fit_height()
+
+    def group_changed(self, group):
+        """A card's status changed: refresh its group's heading."""
+        head = getattr(self, "_group_heads", {}).get(group)
+        if head and head.winfo_exists():
+            head.update_summary()
+
+    def _show_search(self, on):
+        self._search_on = on
+        if on and not self._search_box.winfo_ismapped():
+            self._search_box.pack(side="left", padx=(16, 0), pady=12)
+        elif not on and self._search_box.winfo_ismapped():
+            self._search_var.set("")
+            self._search_box.pack_forget()
 
     def fit_width(self):
         """Don't let the window get narrower than the widest card (buttons plus
@@ -2405,8 +2772,32 @@ class App(tk.Tk):
             if not cards:
                 return
             need = max(c.winfo_reqwidth() for c in cards) + 28 + self._list_sb.winfo_reqwidth()
-            self.minsize(max(600, need), 400)
+            # The header too, which gets wider when the search box shows
+            head = sum(w.winfo_reqwidth() for w in self._hdr.winfo_children()
+                       if w.winfo_manager()) + 70
+            need = max(need, head)
+            self.minsize(max(600, need), 240)
         self.after(100, fit)  # after Tk has worked out the new sizes
+
+    def fit_height(self):
+        """Make the window as tall as its cards, so there's no empty space under
+        them (up to most of the screen; past that the list scrolls). Called when
+        cards are added or removed, a banner shows or the log opens, not on
+        every poll, so a size the user picks by hand stays until then."""
+        if self._fit_h_pending:
+            return
+        self._fit_h_pending = True
+        def fit():
+            self._fit_h_pending = False
+            if self.state() == "zoomed":
+                return
+            self.update_idletasks()
+            chrome = self.winfo_reqheight() - self.cv.winfo_reqheight()
+            h = chrome + self.lf.winfo_reqheight() + 10
+            h = max(240, min(h, int(self.winfo_screenheight() * 0.85)))
+            w = max(int(self.geometry().split("x")[0]), self.minsize()[0])
+            self.geometry(f"{w}x{h}")
+        self.after(120, fit)
 
     def _add(self):
         self.open_edit_dialog(new_connection(), is_new=True)
@@ -2421,6 +2812,12 @@ class App(tk.Tk):
                     if c["id"] == updated["id"]:
                         self._connections[i] = updated; break
             save_connections(self._connections)
+            # Show the saved card even if its group was folded
+            folded = self._settings.get("collapsed_groups", [])
+            if updated.get("group") in folded:
+                folded.remove(updated["group"])
+                try: save_settings(self._settings)
+                except OSError: pass
             self._render()
             if apply:
                 self.apply_connection(old, updated)
@@ -2461,11 +2858,21 @@ class App(tk.Tk):
             return
         tunnels = conn.get("tunnels", [])
         items = []
-        for t in tunnels:
-            if t["type"] == "local":
-                db = t.get("remote_port") in DB_PORTS
-                items.append((f"{'Copy address of' if db else 'Open'} {t['name']}", None,
-                              lambda t=t, db=db: self.open_tunnel(cid, t, db)))
+        # Under a grey heading that says what a click does; each row shows
+        # whether the tunnel runs (one that's off is started first)
+        status = {"running": "running", "starting": "starting", "retrying": "retrying"}
+        for heading, want_db in (("Open in browser", False), ("Copy address", True)):
+            rows = [t for t in tunnels if t["type"] == "local"
+                    and (t.get("remote_port") in DB_PORTS) == want_db]
+            if not rows:
+                continue
+            if items:
+                items.append(("-", None, None))
+            items.append((heading, False, None))
+            for t in rows:
+                st = status.get(self.tunnels.state(t["id"])[0], "off")
+                items.append((f"   {t['name']}", st,
+                              lambda t=t, db=want_db: self.open_tunnel(cid, t, db)))
         if items:
             items.append(("-", None, None))
         items.append(("Manage Tunnels..." if tunnels else "Add a Tunnel...", None,
@@ -2605,6 +3012,7 @@ class App(tk.Tk):
         btn.pack(side="right", padx=4, pady=8)
         self._update_btns.append(btn)
         b.pack(fill="x", side="top", after=self._hdr)
+        self.fit_height()
 
     def _update_now(self, info):
         old = update.old_path()
@@ -2730,14 +3138,103 @@ class App(tk.Tk):
         to = max(0, min(to, len(self._connections) - 1))
         if to == i:
             return
-        statuses = {k: c._status for k, c in self._cards.items()}
         self._connections.insert(to, self._connections.pop(i))
+        self._save_and_rerender()
+
+    def _save_and_rerender(self):
+        """Save the list and rebuild the cards, keeping each card's status
+        (e.g. "Connecting..." on a card that moved)."""
+        statuses = {k: c._status for k, c in self._cards.items()}
         save_connections(self._connections)
         self._render()
-        for k, st in statuses.items():  # keep e.g. "Connecting..." on the moved cards
+        for k, st in statuses.items():
             if k in self._cards:
                 self._cards[k]._set(st)
         self._refresh_tray()
+
+    def _save_settings_quietly(self):
+        try:
+            save_settings(self._settings)
+        except OSError:
+            pass
+
+    def group_menu(self, cid, card, at):
+        """Card right-click > Move to Group: the groups, No group, New Group..."""
+        conn = self.find_conn(cid)
+        if not conn:
+            return
+        cur = conn.get("group", "")
+        items = [(g, "current" if g == cur else None,
+                  lambda g=g: self.set_group(cid, g))
+                 for g, _ in self.grouped() if g]
+        items.append(("No group", "current" if not cur else None, lambda: self.set_group(cid, "")))
+        items += [("-", None, None),
+                  ("New Group...", None, lambda: NameDialog(
+                      self, "New Group", f"Put {conn['name']} in a new group, e.g. Home, "
+                      "Work or Clients.", "", lambda g: self.set_group(cid, g), ok="Create"))]
+        DropMenu(card, items, at=at)
+
+    def set_group(self, cid, group):
+        conn = self.find_conn(cid)
+        if not conn or conn.get("group", "") == group:
+            return
+        conn["group"] = group
+        # Last in its new group, so it doesn't land in the middle of another one
+        self._connections.remove(conn)
+        last = max((i for i, c in enumerate(self._connections) if c.get("group", "") == group),
+                   default=len(self._connections) - 1)
+        self._connections.insert(last + 1, conn)
+        folded = self._settings.get("collapsed_groups", [])
+        if group in folded:  # show where it went
+            folded.remove(group)
+            self._save_settings_quietly()
+        self._save_and_rerender()
+        self.log(f"[INFO] {conn['name']} moved to {group or 'no group'}.\n")
+
+    def ask_rename_group(self, group):
+        NameDialog(self, "Rename Group", f"New name for {group}. Using the name of another "
+                   "group puts both groups together.", group,
+                   lambda new: self.rename_group(group, new))
+
+    def rename_group(self, old, new):
+        if new == old:
+            return
+        for c in self._connections:
+            if c.get("group", "") == old:
+                c["group"] = new
+        folded = self._settings.setdefault("collapsed_groups", [])
+        if old in folded:
+            folded.remove(old)
+            if new not in folded:
+                folded.append(new)
+        self._save_settings_quietly()
+        self._save_and_rerender()
+        self.log(f"[INFO] Group {old} renamed to {new}.\n")
+
+    def ungroup(self, group):
+        """Remove the group; its connections stay, with no group."""
+        for c in self._connections:
+            if c.get("group", "") == group:
+                c["group"] = ""
+        folded = self._settings.get("collapsed_groups", [])
+        if group in folded:
+            folded.remove(group)
+            self._save_settings_quietly()
+        self._save_and_rerender()
+        self.log(f"[INFO] Group {group} removed; its connections have no group now.\n")
+
+    def move_group(self, group, step):
+        """Move a group's heading (with its cards) up or down past the next group."""
+        order = [g for g, _ in self.grouped()]
+        named = [g for g in order if g]
+        i = named.index(group)
+        j = i + step
+        if not 0 <= j < len(named):
+            return
+        named[i], named[j] = named[j], named[i]
+        by = dict(self.grouped())
+        self._connections = by.get("", []) + [c for g in named for c in by[g]]
+        self._save_and_rerender()
 
     def duplicate_connection(self, cid):
         """Copy a connection (without its tunnels, whose ports would clash) onto
@@ -2792,16 +3289,48 @@ class App(tk.Tk):
             self.set_card_status(cid, "disconnected")
 
     def _all_drives_menu(self):
-        """Header button: Connect All / Disconnect All."""
-        up = [c for c in self._connections if self._ours_mounted(c)]
-        down = [c for c in self._connections if not letter_present(c["drive_letter"])]
-        DropMenu(self._all_btn, [
-            ("Connect All", len(down), self._connect_all),
-            ("Disconnect All", len(up), self._disconnect_all),
-        ])
+        """Header button: Connect All / Disconnect All, the same per group,
+        and a one-time sort."""
+        def counts(conns):
+            return (sum(not letter_present(c["drive_letter"]) for c in conns),
+                    sum(self._ours_mounted(c) for c in conns))
+        down, up = counts(self._connections)
+        items = [("Connect All", down, self._connect_all),
+                 ("Disconnect All", up, self._disconnect_all)]
+        for group, conns in self.grouped():
+            if group:
+                d, u = counts(conns)
+                items += [("-", None, None),
+                          (f"Connect {group}", d, lambda cs=conns: self._connect_all(cs)),
+                          (f"Disconnect {group}", u, lambda cs=conns: self._disconnect_all(cs))]
+        on = None if len(self._connections) > 1 else False
+        items += [("-", None, None),
+                  ("Sort by Name", on, lambda: self.sort_connections("name")),
+                  ("Sort by Drive Letter", on, lambda: self.sort_connections("letter")),
+                  ("Sort by Status", on, lambda: self.sort_connections("status"))]
+        DropMenu(self._all_btn, items)
 
-    def _connect_all(self):
-        conns = [c for c in self._connections if not letter_present(c["drive_letter"])]
+    def sort_connections(self, by):
+        """All Drives > Sort: reorder once (each group on its own; the groups
+        keep their order). Move Up / Down still fine-tune afterwards."""
+        rank = {"connected": 0, "busy": 0, "hung": 1, "offline": 2, "foreign": 3}
+        def key(c):
+            if by == "name":
+                return c["name"].lower()
+            if by == "letter":
+                return c["drive_letter"]
+            card = self._cards.get(c["id"])
+            return (rank.get(card._status if card else None, 4), c["name"].lower())
+        new = [c for _, conns in self.grouped() for c in sorted(conns, key=key)]
+        if [c["id"] for c in new] == [c["id"] for c in self._connections]:
+            return
+        self._connections = new
+        self._save_and_rerender()
+        self.log(f"[INFO] Connections sorted by {'drive letter' if by == 'letter' else by}.\n")
+
+    def _connect_all(self, conns=None):
+        conns = [c for c in (self._connections if conns is None else conns)
+                 if not letter_present(c["drive_letter"])]
         if not conns:
             return
         missing = missing_requirements()
@@ -2823,8 +3352,9 @@ class App(tk.Tk):
         enough: another device may be using it (see foreign_drive)."""
         return letter_present(conn["drive_letter"]) and conn["drive_letter"] not in self._foreign
 
-    def _disconnect_all(self):
-        conns = [c for c in self._connections if self._ours_mounted(c)]
+    def _disconnect_all(self, conns=None):
+        conns = [c for c in (self._connections if conns is None else conns)
+                 if self._ours_mounted(c)]
         if not conns:
             return
         for c in conns:
@@ -3388,6 +3918,7 @@ class App(tk.Tk):
         for w in self.winfo_children():
             w.destroy()
         self.configure(bg=BG)
+        style_dropdowns(self)
         self._log_visible = False
         self._build()
         self._render()
@@ -3435,36 +3966,44 @@ class App(tk.Tk):
         Item, Menu = pystray.MenuItem, pystray.Menu
         ui = lambda fn, *a: (lambda: self.after(0, fn, *a))
         items = [Item("Show", ui(self._restore), default=True), Menu.SEPARATOR]
-        for conn in list(self._connections):
-            cid = conn["id"]
-            card = self._cards.get(cid)
-            status = card._status if card else None
-            label = f"{conn['drive_letter']}\\  {conn['name']}"
-            if status == "hung":
-                label += "  (not responding)"
-            elif status == "busy":
-                label += "  (busy)"
-            elif status == "offline":
-                label += "  (server offline)"
-            sub = []
-            if status == "hung":
-                sub.append(Item("Restart", ui(self.kill_mount, cid, True)))
-                sub.append(Item("Kill", ui(self.kill_mount, cid)))
-            elif status in ("connected", "busy"):
-                sub.append(Item("Disconnect", ui(self._tray_card, cid, "_disconnect")))
-            elif status == "offline":
-                sub.append(Item("Disconnect", ui(self.stop_waiting, cid)))
+        for group, conns in self.grouped():
+            entries = [self._tray_conn_item(pystray, c, ui) for c in conns]
+            if group:  # a group is a submenu of its drives
+                items.append(Item(group, Menu(*entries)))
             else:
-                sub.append(Item("Connect", ui(self._tray_card, cid, "_connect"),
-                                enabled=status in ("disconnected", "error", None)))
-            sub.append(Item("Open in Explorer", ui(self._tray_card, cid, "_open"),
-                            enabled=status == "connected"))
-            n = self.tunnels.running_count(cid)
-            sub.append(Item(f"Tunnels ({n})..." if n else "Tunnels...",
-                            ui(self._tray_tunnels, cid)))
-            items.append(Item(label, Menu(*sub), checked=lambda item, s=status: s == "connected"))
+                items += entries
         items += [Menu.SEPARATOR, Item("Exit", ui(self._quit))]
         return items
+
+    def _tray_conn_item(self, pystray, conn, ui):
+        Item, Menu = pystray.MenuItem, pystray.Menu
+        cid = conn["id"]
+        card = self._cards.get(cid)
+        status = card._status if card else None
+        label = f"{conn['drive_letter']}\\  {conn['name']}"
+        if status == "hung":
+            label += "  (not responding)"
+        elif status == "busy":
+            label += "  (busy)"
+        elif status == "offline":
+            label += "  (server offline)"
+        sub = []
+        if status == "hung":
+            sub.append(Item("Restart", ui(self.kill_mount, cid, True)))
+            sub.append(Item("Kill", ui(self.kill_mount, cid)))
+        elif status in ("connected", "busy"):
+            sub.append(Item("Disconnect", ui(self._tray_card, cid, "_disconnect")))
+        elif status == "offline":
+            sub.append(Item("Disconnect", ui(self.stop_waiting, cid)))
+        else:
+            sub.append(Item("Connect", ui(self._tray_card, cid, "_connect"),
+                            enabled=status in ("disconnected", "error", None)))
+        sub.append(Item("Open in Explorer", ui(self._tray_card, cid, "_open"),
+                        enabled=status == "connected"))
+        n = self.tunnels.running_count(cid)
+        sub.append(Item(f"Tunnels ({n})..." if n else "Tunnels...",
+                        ui(self._tray_tunnels, cid)))
+        return Item(label, Menu(*sub), checked=lambda item, s=status: s == "connected")
 
     def _tray_card(self, cid, action):
         card = self._cards.get(cid)

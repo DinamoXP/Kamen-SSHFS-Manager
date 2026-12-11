@@ -1,4 +1,4 @@
-![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=485b12ba)
+![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=cc3474fb)
 
 # Kamen SSHFS Manager
 
@@ -17,7 +17,7 @@ connections, 2FA support and automatic reconnect.
 **[Download the latest version](https://github.com/DinamoXP/Kamen-SSHFS-Manager/releases/latest/download/Kamen.SSHFS.Manager.exe)** (Windows 10/11, 64-bit) and see
 [Install](#install).
 
-![Kamen SSHFS Manager main window with four drives: three mounted with their disk usage, one waiting for its offline server](images/main.jpg?v=3f96af9b)
+![Kamen SSHFS Manager main window with four drives: three mounted with their disk usage, one waiting for its offline server](images/main.jpg?v=92bf7076)
 
 ## Install
 
@@ -69,7 +69,7 @@ From then on, updates come through **Update Now**.
 
 | New connection | Settings |
 |:---:|:---:|
-| ![Connection details form with Test Connection and Browse](images/new_connection.jpg?v=adfcab79) | ![Settings window with theme, startup, connections, drive, update and logging options](images/settings.jpg?v=f88998ea) |
+| ![Connection details form with Test Connection and Browse](images/new_connection.jpg?v=f4ccd919) | ![Settings window with theme, startup, connections, drive, update and logging options](images/settings.jpg?v=fb9869af) |
 
 ## Features
 
@@ -96,7 +96,7 @@ From then on, updates come through **Update Now**.
   the eye icon in a password field shows what you typed
 - **Test Connection** and a remote folder browser for picking the remote path
 - Drive letter selector (D: - Z:), custom port, extra SSHFS arguments
-- **SSH** button: opens a terminal session in the connection's remote folder,
+- **SSH** button (the terminal icon): opens a terminal session in the connection's remote folder,
   using the saved password automatically
 - **SSH tunnels**: reach web panels and databases on the server, or browse
   through it with a SOCKS proxy, or let the server reach this PC with a
@@ -120,9 +120,15 @@ From then on, updates come through **Update Now**.
   ping every 30 s; no ping is shown if the server blocks it)
 - Tray menu: connect, disconnect, open drives and start tunnels without
   opening the window; the tray icon gets an orange dot if a drive hangs
-- Right-click a card for more actions, including **Duplicate** and
-  **Move Up** / **Move Down** / **Move to Top** / **Move to Bottom** to
-  change the order
+- Right-click a card for more actions, including **Duplicate**,
+  **Move to Group...** and **Move Up** / **Move Down** / **Move to Top** /
+  **Move to Bottom** to change the order
+- **Groups** (e.g. Home, Work, Clients) under headings you can fold, each with
+  **Connect all** / **Disconnect all** (see [Groups and Search](#groups-and-search))
+- **Search** box from 6 connections: find a connection by name, host, user,
+  group or drive letter
+- **All Drives** > **Sort by Name** / **Drive Letter** / **Status** to put the
+  list in order once
 - Export and import connections (passwords are never exported)
 - Checks GitHub for a new release at start and once a day, and updates
   itself with **Update Now** (see [Updates](#updates); can be turned off)
@@ -135,6 +141,37 @@ From then on, updates come through **Update Now**.
 - Automatic reconnect when the network drops; one copy of the app at a time
 - The version is shown in the title bar and next to the app name; hover over
   it to see the build date and time
+
+## Groups and Search
+
+![Main window with connections in Home, Work and Clients groups, the Clients group folded, and the search box](images/groups.jpg?v=f71d74c5)
+
+Give connections a **Group** in the Edit window (for example Home, Work or
+Clients), or right-click a card and choose **Move to Group...**. Connections
+with the same group are shown together under one heading; connections without
+a group stay at the top.
+
+- Click a heading to fold or unfold the group. The app remembers which groups
+  are folded.
+- The heading shows how many drives the group has, how many are connected and
+  whether one needs attention (not responding or its server offline).
+- **Connect all** / **Disconnect all** on the heading act on just that group.
+  The **All Drives** menu has the same for each group, and the tray menu shows
+  each group as a submenu.
+- Right-click a heading to **Rename Group...**, **Ungroup** (the connections
+  stay, without a group) or **Move Group Up** / **Move Group Down**. Renaming a
+  group to the name of another one puts both together.
+- **Move Up** / **Move Down** on a card move it within its group.
+
+With 6 or more connections, a **Search** box shows in the header. Type part of
+a name, host, user, group or drive letter (for example `z:`) to show only the
+matching connections. **Ctrl+F** jumps to it and **Esc** clears it.
+
+![Search box with "server" typed: only Web Server and Media Server are shown](images/search.jpg?v=b1b24a71)
+
+**All Drives** > **Sort by Name**, **Sort by Drive Letter** or **Sort by
+Status** (connected first) puts each group in order once; Move Up / Move Down
+still fine-tune it afterwards.
 
 ## Running from Source
 
@@ -375,10 +412,12 @@ window to the front.
 
 ## SSH Tunnels
 
-Click **Tunnels** on a connection's card to manage its tunnels. The button shows
-how many are running, e.g. **Tunnels (2)**. Right-click it to open a tunnel
-straight away (**Open**, or **Copy address** for a database), without opening
-the Tunnels window. Open starts the tunnel first if needed.
+Click the **Tunnels** button (the link icon) on a connection's card to manage
+its tunnels. While tunnels are running, the icon turns green and a red badge
+shows how many. Right-click it to open a tunnel straight away, without opening
+the Tunnels window: web panels are listed under **Open in browser** and
+databases under **Copy address**, each showing whether it's running. A tunnel
+that's off is started first.
 
 In the Tunnels window, each tunnel shows whether it's **Running**,
 **Stopped** or has an **Error** (with the reason on its own line), with
@@ -386,7 +425,7 @@ In the Tunnels window, each tunnel shows whether it's **Running**,
 
 | Tunnels | + Add Tunnel |
 |:---:|:---:|
-| ![Tunnels window with a web panel, a database and a SOCKS proxy](images/tunnels.jpg?v=fc931af7) | ![New Tunnel dialog with the Portainer preset](images/new_tunnel.jpg?v=3964d7cf) |
+| ![Tunnels window with a web panel, a database and a SOCKS proxy](images/tunnels.jpg?v=fc931af7) | ![New Tunnel dialog with the Portainer preset](images/new_tunnel.jpg?v=03c0165d) |
 
 | Type | Use it for | How to use it |
 |---|---|---|

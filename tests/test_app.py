@@ -377,5 +377,34 @@ class ServerReachable(unittest.TestCase):
         self.assertTrue(mounts.server_reachable(c))
 
 
+class GroupsAndSearch(unittest.TestCase):
+    CONNS = [{"id": "1", "name": "Web", "host": "10.0.0.1", "user": "www", "drive_letter": "W:"},
+             {"id": "2", "name": "NAS", "host": "nas.lan", "user": "me", "drive_letter": "N:",
+              "group": "Home"},
+             {"id": "3", "name": "Shop", "host": "shop.example", "user": "deploy",
+              "drive_letter": "S:", "group": "Clients"},
+             {"id": "4", "name": "Pi", "host": "pi.lan", "user": "pi", "drive_letter": "P:",
+              "group": "Home"},
+             {"id": "5", "name": "Old", "host": "old.lan", "user": "root", "drive_letter": "O:"}]
+
+    def test_ungrouped_first_then_groups_in_order(self):
+        from kamen.ui import App
+        fake = mock.Mock(_connections=self.CONNS)
+        got = [(g, [c["id"] for c in cs]) for g, cs in App.grouped(fake)]
+        self.assertEqual(got, [("", ["1", "5"]), ("Home", ["2", "4"]), ("Clients", ["3"])])
+
+    def test_search_fields(self):
+        from kamen.ui import _matches
+        web, nas, shop = self.CONNS[:3]
+        self.assertTrue(_matches(web, "WEB"))           # name, any case
+        self.assertTrue(_matches(nas, "nas.lan"))       # host
+        self.assertTrue(_matches(shop, "deploy"))       # user
+        self.assertTrue(_matches(nas, "home"))          # group
+        for q in ("s", "s:", "S:\\"):                   # drive letter
+            self.assertTrue(_matches(shop, q), q)
+        self.assertFalse(_matches(web, "n:"))
+        self.assertFalse(_matches(nas, "shop"))
+
+
 if __name__ == "__main__":
     unittest.main()
