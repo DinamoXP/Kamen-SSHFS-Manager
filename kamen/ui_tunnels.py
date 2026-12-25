@@ -125,12 +125,9 @@ class TunnelDialog(tk.Toplevel):
             "at 127.0.0.1 and the local port."))
 
     def _port(self, entry, label):
-        try:
-            v = int(entry.get().strip())
-            if 1 <= v <= 65535:
-                return v
-        except ValueError:
-            pass
+        v = parse_port(entry.get())
+        if v is not None:
+            return v
         messagebox.showerror("Tunnel", f"{label} must be a number from 1 to 65535.",
                              parent=self)
         return None
@@ -346,8 +343,7 @@ class TunnelsWindow(tk.Toplevel):
         for i, old in enumerate(tunnels):
             if old["id"] == t["id"]:
                 if self.app.tunnels.is_active(t["id"]):  # apply the new settings
-                    self.app.tunnels.stop(t["id"])
-                    self.app.after(1500, lambda: self.app.tunnels.start(conn, t, self.app.log))
+                    self.app.tunnels.restart(conn, t, self.app.log)
                 tunnels[i] = t
                 break
         else:

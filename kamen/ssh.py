@@ -757,9 +757,21 @@ class TunnelManager:
                 return
             rec = {"cid": conn["id"], "tid": t["id"], "state": "starting", "msg": "",
                    "proc": None, "stop": threading.Event()}
+            rec["thread"] = threading.Thread(target=self._run, daemon=True,
+                                             args=(rec, dict(conn), dict(t), log))
             self._recs[t["id"]] = rec
-        threading.Thread(target=self._run, args=(rec, dict(conn), dict(t), log),
-                         daemon=True).start()
+        rec["thread"].start()
+
+    def restart(self, conn, t, log):
+        """Stop a tunnel and start it with new settings once its old ssh has
+        really exited (until then it still counts as running)."""
+        old = self._recs.get(t["id"])
+        self.stop(t["id"])
+        def later():
+            if old:
+                old["thread"].join(30)
+            self.start(conn, t, log)
+        threading.Thread(target=later, daemon=True).start()
 
     def stop(self, tid):
         rec = self._recs.get(tid)
@@ -820,6 +832,8 @@ class TunnelManager:
                 self._set(rec, "error", str(e))
                 return
             rec["proc"] = proc
+            if rec["stop"].is_set():  # stop() came while ssh was being started
+                proc.terminate()
             if self._job:
                 ctypes.windll.kernel32.AssignProcessToJobObject(
                     wt.HANDLE(self._job), wt.HANDLE(int(proc._handle)))

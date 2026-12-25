@@ -258,18 +258,69 @@ def load_settings():
         s["theme"] = "dark"
     return s
 
-def save_settings(settings):
-    with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=2)
+def write_json(path, data, indent=2):
+    """Write JSON to a temp file that then replaces `path`, so a crash, power
+    cut or full disk never leaves a half-written file. Windows refuses the
+    replace while another program has the file open (e.g. the password
+    helper reading it), so it tries again for a moment."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=indent)
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
-def load_connections():
+def save_settings(settings):
+    write_json(SETTINGS_PATH, settings)
+
+BROKEN_COPY = None  # set by load_connections(keep_bad=True), see there
+
+def load_connections(keep_bad=False):
+    """Saved connections, secrets decrypted. A file that can't be read gives
+    an empty list. With keep_bad (the main window) a copy of such a file is
+    kept first, as connections.broken-<time>.json, and BROKEN_COPY says
+    where, so the next save can't wipe the connections for good."""
+    global BROKEN_COPY
     if not CONFIG_PATH.exists():
         return []
-    try:
-        with open(CONFIG_PATH, encoding="utf-8") as f:
-            conns = json.load(f)
-    except Exception:
+    for attempt in range(5):
+        try:
+            with open(CONFIG_PATH, encoding="utf-8") as f:
+                conns = json.load(f)
+            if not isinstance(conns, list):
+                raise ValueError("not a list of connections")
+            break
+        except OSError:
+            if attempt < 4:
+                time.sleep(0.2)  # e.g. a virus scanner has it open right now
+                continue
+        except Exception:
+            pass
+        if keep_bad:
+            import shutil
+            copy = CONFIG_PATH.with_name(f"connections.broken-{time.strftime('%Y%m%d-%H%M%S')}.json")
+            try:
+                shutil.copy2(CONFIG_PATH, copy)
+                BROKEN_COPY = copy
+            except OSError:
+                BROKEN_COPY = CONFIG_PATH
         return []
+    conns = [c for c in conns if isinstance(c, dict)]
     for c in conns:
         for secret in ("password", "passphrase", "sudo_password"):
             try:
@@ -288,8 +339,7 @@ def save_connections(conns):
             except Exception:
                 copy[secret] = ""
         encrypted.append(copy)
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(encrypted, f, indent=2)
+    write_json(CONFIG_PATH, encrypted)
 
 def new_connection():
     return {"id": str(int(time.time()*1000)), "name": "New Connection",
@@ -297,3 +347,100 @@ def new_connection():
             "drive_letter": "Z:", "auth_type": "password",
             "password": "", "passphrase": "", "sudo_password": "", "key_path": "", "extra_args": "",
             "auto_connect": True, "verify_host_key": False}
+
+def parse_port(value):
+    """A port from a form field or a file: a whole number from 1 to 65535,
+    otherwise None."""
+    try:
+        port = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return port if 0 < port < 65536 else None
+
+# What each field of an imported connection must be; anything else is replaced
+# by the default (or dropped), so a hand-edited file can't break the app
+_IMPORT_TYPES = {"id": str, "name": str, "host": str, "user": str, "remote_path": str,
+                 "group": str, "key_path": str, "extra_args": str, "jump_host": str,
+                 "auth_type": str, "drive_letter": str, "auto_connect": bool,
+                 "verify_host_key": bool, "read_only": bool, "mount_options": dict}
+
+def _clean_tunnel(t):
+    """An imported tunnel with its ports checked, or None if it can't be used."""
+    if not isinstance(t, dict) or t.get("type") not in ("local", "socks", "remote"):
+        return None
+    t = dict(t, local_port=parse_port(t.get("local_port")))
+    if t["type"] != "socks":
+        t["remote_port"] = parse_port(t.get("remote_port"))
+    if t["local_port"] is None or t.get("remote_port", 1) is None:
+        return None
+    name = t.get("name")
+    t["name"] = name.strip() if isinstance(name, str) and name.strip() else "Tunnel"
+    for key in ("remote_host", "local_host"):
+        if key in t and not isinstance(t[key], str):
+            del t[key]
+    for key in ("auto_start", "auto_restart"):
+        if key in t and not isinstance(t[key], bool):
+            del t[key]
+    return t
+
+def clean_import(data, existing, letter_in_use):
+    """Connections from an exported file, checked and ready to add to
+    `existing`: no passwords, a new id where it clashes, a free drive letter
+    where the letter is taken, tunnels that can't be read left out.
+    Returns (connections, tunnels_left_out). Raises ValueError if the file
+    holds no list of connections."""
+    import copy
+    import re
+    import string
+    items = data.get("connections") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        raise ValueError("there is no list of connections in it")
+    ids = {c["id"] for c in existing}
+    letters = {c["drive_letter"] for c in existing}
+    out, left_out = [], 0
+    next_id = int(time.time() * 1000)
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        defaults = new_connection()
+        c = dict(defaults, **copy.deepcopy(raw))
+        for key, kind in _IMPORT_TYPES.items():
+            if key in c and not isinstance(c[key], kind):
+                if key in defaults:
+                    c[key] = defaults[key]
+                else:
+                    del c[key]
+        c["host"], c["user"] = c["host"].strip(), c["user"].strip()
+        if not c["host"] or not c["user"]:
+            continue
+        c["name"] = c["name"].strip() or c["host"]
+        c["group"] = " ".join(c.get("group", "").split())
+        c["port"] = parse_port(c.get("port")) or 22
+        if c["auth_type"] not in ("password", "key", "ask"):
+            c["auth_type"] = "password"
+        c["password"] = c["passphrase"] = c["sudo_password"] = ""
+        if not c["id"] or c["id"] in ids:
+            while str(next_id) in ids:
+                next_id += 1
+            c["id"] = str(next_id)
+        letter = c["drive_letter"].strip().upper()
+        letter += ":" if len(letter) == 1 else ""
+        if not re.fullmatch(r"[D-Z]:", letter) or letter in letters:
+            free = [f"{l}:" for l in reversed(string.ascii_uppercase[3:])
+                    if f"{l}:" not in letters and not letter_in_use(f"{l}:")]
+            letter = free[0] if free else (letter if re.fullmatch(r"[D-Z]:", letter) else "Z:")
+        c["drive_letter"] = letter
+        tunnels = []
+        raw_tunnels = c.get("tunnels")
+        for t in raw_tunnels if isinstance(raw_tunnels, list) else []:
+            t = _clean_tunnel(t)
+            if t is None:
+                left_out += 1
+                continue
+            t["id"] = f"{c['id']}-{len(tunnels)}"
+            tunnels.append(t)
+        c["tunnels"] = tunnels
+        ids.add(c["id"])
+        letters.add(c["drive_letter"])
+        out.append(c)
+    return out, left_out

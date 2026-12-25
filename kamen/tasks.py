@@ -7,7 +7,7 @@ import os
 import subprocess
 import time
 
-from .config import CONFIG_PATH
+from .config import CONFIG_PATH, write_json
 
 TASKS_PATH = CONFIG_PATH.parent / "tasks.json"
 
@@ -41,10 +41,7 @@ def load_tasks():
 
 def save_tasks(tasks):
     TASKS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = TASKS_PATH.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(tasks, f, indent=2)
-    os.replace(tmp, TASKS_PATH)
+    write_json(TASKS_PATH, tasks)
 
 
 def _hhmm(text):
@@ -149,6 +146,22 @@ def run_command(conn, command, prompt=None, timeout=3600):
         probe.close()
 
 
+def decode_output(data):
+    """Output of a program on this PC: UTF-8 when it is valid UTF-8, otherwise
+    the console code page, which robocopy and most console tools write in."""
+    if not data:
+        return ""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    try:
+        import ctypes
+        return data.decode(f"cp{ctypes.windll.kernel32.GetOEMCP()}", "replace")
+    except (LookupError, OSError, AttributeError):
+        return data.decode("utf-8", "replace")
+
+
 def run_program(command, workdir="", wait=True):
     cwd = workdir or None
     if cwd and not os.path.isdir(cwd):
@@ -158,7 +171,7 @@ def run_program(command, workdir="", wait=True):
         subprocess.Popen(command, shell=True, cwd=cwd, creationflags=flags)
         return True, "Started."
     p = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, creationflags=flags)
-    text = (p.stdout + p.stderr).decode("utf-8", "replace") if p.stdout or p.stderr else ""
+    text = decode_output(p.stdout) + decode_output(p.stderr)
     return p.returncode == 0, text + f"\n[exit code {p.returncode}]"
 
 
@@ -167,7 +180,7 @@ def run_copy(src, dst, mode):
         return False, f"Folder not found: {src}"
     p = subprocess.run(robocopy_args(src, dst, mode), capture_output=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
-    text = p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
+    text = decode_output(p.stdout) + decode_output(p.stderr)
     # robocopy: 0-7 mean success (with or without files copied), 8 and up are errors
     return p.returncode < 8, text.strip() + f"\n[robocopy exit code {p.returncode}]"
 

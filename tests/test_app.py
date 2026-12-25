@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -404,6 +405,146 @@ class GroupsAndSearch(unittest.TestCase):
             self.assertTrue(_matches(shop, q), q)
         self.assertFalse(_matches(web, "n:"))
         self.assertFalse(_matches(nas, "shop"))
+
+
+class SavedFiles(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.path = self.dir / "connections.json"
+        patcher = mock.patch.object(config, "CONFIG_PATH", self.path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        config.BROKEN_COPY = None
+        self.addCleanup(setattr, config, "BROKEN_COPY", None)
+
+    def test_write_json_replaces_the_file_in_one_go(self):
+        config.write_json(self.path, [1])
+        config.write_json(self.path, {"a": 2})
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), {"a": 2})
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["connections.json"])
+
+    def test_connections_round_trip_with_secrets_encrypted(self):
+        config.save_connections([{"id": "1", "password": "s3cret"}])
+        self.assertNotIn("s3cret", self.path.read_text(encoding="utf-8"))
+        self.assertEqual(config.load_connections()[0]["password"], "s3cret")
+
+    def test_unreadable_file_is_kept_before_starting_empty(self):
+        self.path.write_text('[{"id": "1", "na', encoding="utf-8")
+        self.assertEqual(config.load_connections(), [])  # helpers: no copy
+        self.assertIsNone(config.BROKEN_COPY)
+        self.assertEqual(config.load_connections(keep_bad=True), [])
+        copy = config.BROKEN_COPY
+        self.assertTrue(copy and copy.name.startswith("connections.broken-"))
+        self.assertEqual(copy.read_text(encoding="utf-8"), '[{"id": "1", "na')
+
+    def test_not_a_list_counts_as_unreadable(self):
+        self.path.write_text('{"id": "1"}', encoding="utf-8")
+        self.assertEqual(config.load_connections(keep_bad=True), [])
+        self.assertIsNotNone(config.BROKEN_COPY)
+
+
+class Ports(unittest.TestCase):
+    def test_parse_port(self):
+        for good, want in (("22", 22), (" 2222 ", 2222), (65535, 65535), ("1", 1)):
+            self.assertEqual(config.parse_port(good), want)
+        for bad in ("22a", "", "0", "65536", "-1", "2.5", None, [22]):
+            self.assertIsNone(config.parse_port(bad), bad)
+
+
+class Import(unittest.TestCase):
+    EXISTING = [{"id": "100", "drive_letter": "Z:"}]
+
+    def clean(self, data, in_use=()):
+        return config.clean_import(data, self.EXISTING, lambda letter: letter in in_use)
+
+    def test_clashes_get_new_ids_and_letters_and_no_secrets(self):
+        got, left_out = self.clean({"connections": [
+            {"id": "100", "name": "A", "host": "a", "user": "u", "drive_letter": "Z:",
+             "password": "pw", "passphrase": "pp", "sudo_password": "sp"},
+            {"id": "200", "name": "B", "host": "b", "user": "u", "drive_letter": "Z:"}]},
+            in_use=("Y:",))
+        self.assertEqual(left_out, 0)
+        self.assertNotIn(got[0]["id"], ("100", got[1]["id"]))
+        self.assertEqual([c["drive_letter"] for c in got], ["X:", "W:"])
+        self.assertEqual((got[0]["password"], got[0]["passphrase"], got[0]["sudo_password"]),
+                         ("", "", ""))
+
+    def test_bad_values_are_repaired_or_left_out(self):
+        got, left_out = self.clean([
+            "not a connection", {"host": "", "user": "u"}, {"host": "h"},
+            {"id": 5, "host": " h ", "user": "u", "port": "22a", "drive_letter": "q",
+             "auth_type": "magic", "auto_connect": "yes", "group": ["x"], "tunnels": [
+                 {"type": "local", "local_port": 8080, "remote_port": 80, "name": "Web"},
+                 {"type": "local", "local_port": "nope", "remote_port": 80},
+                 {"type": "socks", "local_port": 1080},
+                 {"type": "teleport", "local_port": 1},
+                 "junk"]}])
+        self.assertEqual(len(got), 1)
+        c = got[0]
+        self.assertEqual((c["host"], c["port"], c["drive_letter"], c["auth_type"]),
+                         ("h", 22, "Q:", "password"))
+        self.assertIsInstance(c["id"], str)
+        self.assertIs(c["auto_connect"], True)  # back to the default
+        self.assertEqual(c["group"], "")
+        self.assertEqual([t["name"] for t in c["tunnels"]], ["Web", "Tunnel"])
+        self.assertEqual([t["id"] for t in c["tunnels"]], [f"{c['id']}-0", f"{c['id']}-1"])
+        self.assertEqual(left_out, 3)
+
+    def test_not_a_connections_file(self):
+        for data in ({"something": 1}, "text", 42):
+            with self.assertRaises(ValueError):
+                self.clean(data)
+
+
+class TaskOutput(unittest.TestCase):
+    def test_utf8_and_console_code_page(self):
+        from kamen import tasks
+        self.assertEqual(tasks.decode_output("café ✓".encode("utf-8")), "café ✓")
+        oem = f"cp{__import__('ctypes').windll.kernel32.GetOEMCP()}"
+        try:
+            data = "café".encode(oem)
+        except (LookupError, UnicodeEncodeError):
+            self.skipTest(f"{oem} has no é")
+        self.assertEqual(tasks.decode_output(data), "café")
+        self.assertEqual(tasks.decode_output(b""), "")
+
+
+class TunnelRestart(unittest.TestCase):
+    def test_restart_waits_for_the_old_ssh(self):
+        starts = []
+        def fake_run(mgr, rec, conn, t, log):
+            starts.append(rec)
+            rec["state"] = "running"
+            rec["stop"].wait(10)
+            time.sleep(2)  # the old ssh takes a while to exit
+            rec["state"] = "stopped"
+        with mock.patch.object(ssh.TunnelManager, "_run", fake_run):
+            mgr = ssh.TunnelManager(lambda cid, tid: None)
+            conn, t = {"id": "c"}, {"id": "t"}
+            mgr.start(conn, t, print)
+            time.sleep(0.1)
+            mgr.restart(conn, t, print)
+            deadline = time.monotonic() + 8
+            while len(starts) < 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.addCleanup(mgr.stop_all)
+        self.assertEqual(len(starts), 2)
+        self.assertEqual(starts[0]["state"], "stopped")
+
+
+class DriveLeftBehind(unittest.TestCase):
+    def test_only_card_for_mount(self):
+        from kamen.ui import App
+        a = {"id": "1", "drive_letter": "Z:"}
+        b = {"id": "2", "drive_letter": "Y:"}
+        fake = mock.Mock(_connections=[a, b])
+        fake._ours_mounted.return_value = True
+        self.assertTrue(App._only_card_for_mount(fake, a))
+        b["drive_letter"] = "Z:"  # shared letter: the other card may own the mount
+        self.assertFalse(App._only_card_for_mount(fake, a))
+        fake._ours_mounted.return_value = False
+        b["drive_letter"] = "Y:"
+        self.assertFalse(App._only_card_for_mount(fake, a))
 
 
 if __name__ == "__main__":

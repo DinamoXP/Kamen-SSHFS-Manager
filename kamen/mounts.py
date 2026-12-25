@@ -11,6 +11,7 @@ import time
 from .config import (
     CONFIG_PATH,
     file_log,
+    write_json,
 )
 from .ssh import (
     ASKPASS_ENV,
@@ -265,8 +266,7 @@ def _save_format(drive, fmt):
     else:
         formats[drive] = fmt
     try:
-        with open(_FORMATS_PATH, "w", encoding="utf-8") as f:
-            json.dump(formats, f)
+        write_json(_FORMATS_PATH, formats, indent=None)
     except OSError:
         pass
 
@@ -604,8 +604,16 @@ def connect(conn, log=None):
             if i > 0 and i % 20 == 0:
                 if log: log(f"[INFO] Still waiting... ({i//2}s)\n")
 
-        proc.terminate()
-        if log: log(f"[ERROR] Timed out after 120s.\n")
+        # Kill the whole tree, as disconnect() does: proc is only the sshfs
+        # launcher, and its child would keep trying (and keep a login popup open)
+        _procs.pop(cid, None)
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                       capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        if not letter_present(drive):
+            for pid in _find_sshfs_pids_for_drive(drive):
+                subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+        if log: log("[ERROR] Timed out after 120s.\n")
         return False
 
     except Exception as e:

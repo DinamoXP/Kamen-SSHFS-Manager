@@ -1,6 +1,6 @@
 """All windows: main window, connection cards, dialogs, theme and tray."""
 
-from . import update, winutil
+from . import config, update, winutil
 import json
 import os
 import subprocess
@@ -24,12 +24,14 @@ from .config import (
     _startup_command,
     _version_tuple,
     build_info,
+    clean_import,
     file_log,
     get_start_with_windows,
     latest_release,
     load_connections,
     load_settings,
     new_connection,
+    parse_port,
     save_connections,
     save_settings,
     set_start_with_windows,
@@ -1120,7 +1122,11 @@ class Card(tk.Frame):
 
     def _edit(self):   self.mgr.open_edit_dialog(self.conn)
     def _delete(self):
-        if messagebox.askyesno("Delete", f"Delete '{self.conn['name']}'?"):
+        text = f"Delete '{self.conn['name']}'?"
+        if self.mgr._only_card_for_mount(self.conn):
+            text += (f"\n\n{self.conn['drive_letter']} is connected. It is disconnected "
+                     "first; any copy still running on it will fail.")
+        if messagebox.askyesno("Delete", text, parent=self.mgr):
             self.mgr.delete_connection(self.conn["id"])
     def _open(self):
         drive = self.conn["drive_letter"]
@@ -1142,7 +1148,9 @@ class Card(tk.Frame):
             try:
                 os.startfile(drive + "\\")
             except OSError as e:
-                self.mgr.after(0, lambda: messagebox.showerror("Open Failed", str(e)))
+                # str(e) now: Python deletes e when the except block ends
+                self.mgr.after(0, lambda msg=str(e): messagebox.showerror(
+                    "Open Failed", msg, parent=self.mgr))
         threading.Thread(target=w, daemon=True).start()
 
     def refresh(self, conn):
@@ -1278,6 +1286,11 @@ class EditDialog(tk.Toplevel):
                 self.lbl_drive_status.configure(
                     text="⚠ Used by another mount (currently offline)",
                     fg=WARNING)
+            elif is_existing and getattr(self.master, "_drive_state", {}).get(
+                    self.conn.get("drive_letter")) == "mounted":
+                self.lbl_drive_status.configure(
+                    text=f"Saving moves the drive from {self.conn.get('drive_letter')} to {d}",
+                    fg=ACCENT)
             else:
                 self.lbl_drive_status.configure(text="✓ Available", fg=SUCCESS)
         self.drive_var.trace_add("write", update_drive_status)
@@ -1468,10 +1481,9 @@ class EditDialog(tk.Toplevel):
     def _form_conn(self):
         """Current (unsaved) form values merged over the stored connection."""
         c = dict(self.conn)
-        try: port = int(self.e_port.get().strip() or 22)
-        except ValueError: port = 22
         c.update({
-            "host": self.e_host.get().strip(), "port": port,
+            "host": self.e_host.get().strip(),
+            "port": parse_port(self.e_port.get().strip() or 22) or 22,
             "user": self.e_user.get().strip(),
             "remote_path": self.e_remote.get().strip() or "/",
             "auth_type": self.auth_var.get(), "password": self.e_pass.get(),
@@ -1487,6 +1499,10 @@ class EditDialog(tk.Toplevel):
         c = self._form_conn()
         if not c["host"] or not c["user"]:
             messagebox.showerror("Test Connection", "Enter a host and username first.",
+                                 parent=self)
+            return None
+        if parse_port(self.e_port.get().strip() or 22) is None:
+            messagebox.showerror("Test Connection", "Port must be a number from 1 to 65535.",
                                  parent=self)
             return None
         pw = None
@@ -1608,11 +1624,17 @@ class EditDialog(tk.Toplevel):
         RemoteBrowser(self, c, pw, start, on_pick)
 
     def _save(self, apply=False):
+        port = parse_port(self.e_port.get().strip() or 22)
+        if port is None:
+            messagebox.showerror("Validation", "Port must be a number from 1 to 65535.",
+                                 parent=self)
+            self.e_port.focus_set()
+            return
         self.conn.update({
             "name":            self.e_name.get().strip() or "Unnamed",
             "group":           " ".join(self.group_var.get().split()),
             "host":            self.e_host.get().strip(),
-            "port":            int(self.e_port.get().strip() or 22),
+            "port":            port,
             "user":            self.e_user.get().strip(),
             "remote_path":     self.e_remote.get().strip() or "/",
             "drive_letter":    self.drive_var.get(),
@@ -1660,20 +1682,26 @@ class RemoteBrowser(tk.Toplevel):
         self.minsize(360, 320)
         self.transient(parent)
         self._probe = None
+        self._closed = False
         self._busy = False
         self.cwd = None
         self._build()
         show_centered(self, parent, size=(440, 460))
         self.protocol("WM_DELETE_WINDOW", self._close)
+        # Also when the Edit dialog closes and takes this window with it
+        self.bind("<Destroy>", lambda e: e.widget is self and self._end_session())
         self._status(f"Connecting to {conn['host']}…")
 
         def work():
             try:
-                self._probe = SSHProbe(conn, password=password,
-                                       prompt=prompt_from_thread(self, _conn_label(conn)))
+                probe = SSHProbe(conn, password=password,
+                                 prompt=prompt_from_thread(self, _conn_label(conn)))
             except Exception as e:
                 return self._ui(self._status, f"✗ {e}", DANGER)
-            self._ui(self._load, start, self._probe.home)
+            self._probe = probe
+            if self._closed:  # closed while connecting: nobody needs the session
+                return probe.close()
+            self._ui(self._load, start, probe.home)
         self._busy = True
         threading.Thread(target=work, daemon=True).start()
 
@@ -1796,9 +1824,14 @@ class RemoteBrowser(tk.Toplevel):
             self._close()
 
     def _close(self):
+        self.destroy()
+
+    def _end_session(self):
+        if self._closed:
+            return
+        self._closed = True
         if self._probe:
             threading.Thread(target=self._probe.close, daemon=True).start()
-        self.destroy()
 
 def mk_pill(parent, text, color, bg=None):
     """Small coloured badge."""
@@ -2358,6 +2391,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self._settings = load_settings()
+        self._error_shown = -1e9
+        threading.excepthook = self._thread_exception
         apply_theme(self._settings["theme"])
         self._at_login = STARTUP_ARG in sys.argv[1:]
         # After an update: connect again the drives that were connected before it
@@ -2394,7 +2429,9 @@ class App(tk.Tk):
         style_dropdowns(self)
         # Replace default Tk feather with the K monogram
         self._set_window_icon()
-        self._connections = load_connections()
+        self._connections = load_connections(keep_bad=True)
+        if config.BROKEN_COPY:
+            self.after(700, self._broken_notice, config.BROKEN_COPY)
         self._cards = {}
         self._fit_pending = False
         self._fit_h_pending = False
@@ -2437,6 +2474,43 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         if self._at_login and self._settings.get("start_minimized", True):
             self.after(100, self._minimize_to_tray)
+
+    def report_callback_exception(self, exc, val, tb):
+        """An error in a button, menu or timer handler. Tk would print it to a
+        console the exe doesn't have, so it went unnoticed: log it instead,
+        and tell the user about file problems (e.g. a full disk on save)."""
+        import traceback
+        self.log("[ERROR] Unexpected error:\n"
+                 + "".join(traceback.format_exception(exc, val, tb)).rstrip() + "\n")
+        if (issubclass(exc, OSError) and self.winfo_viewable()
+                and time.monotonic() - self._error_shown > 60):
+            self._error_shown = time.monotonic()
+            try:
+                messagebox.showerror(APP_NAME, f"Something went wrong:\n{val}", parent=self)
+            except tk.TclError:
+                pass
+
+    def _thread_exception(self, args):
+        """The same for worker threads."""
+        import traceback
+        if args.exc_type is SystemExit:
+            return
+        self.log(f"[ERROR] Unexpected error in {getattr(args.thread, 'name', 'a thread')}:\n"
+                 + "".join(traceback.format_exception(args.exc_type, args.exc_value,
+                                                      args.exc_traceback)).rstrip() + "\n")
+
+    def _broken_notice(self, copy):
+        """connections.json couldn't be read at start (see load_connections)."""
+        if copy == config.CONFIG_PATH:
+            text = (f"Your saved connections couldn't be read:\n{copy}\n\nThe app starts "
+                    "without them. Close it and check that file before adding any, or "
+                    "they're replaced.")
+        else:
+            text = (f"Your saved connections couldn't be read, so the app starts without "
+                    f"them. The unreadable file was kept as:\n{copy}\n\nIf you exported "
+                    "your connections before, Settings > Import brings them back.")
+        self.log(f"[ERROR] {text}\n")
+        messagebox.showwarning("Saved connections", text, parent=self)
 
     def _startup_notice(self):
         messagebox.showinfo(
@@ -2806,6 +2880,10 @@ class App(tk.Tk):
     def open_edit_dialog(self, conn, is_new=False):
         def on_save(updated, apply=False):
             old = None if is_new else dict(self.find_conn(updated["id"]) or {}) or None
+            # A connected drive given another letter moves there; otherwise the
+            # old letter would stay mounted with no card to disconnect it
+            moved = bool(old and old["drive_letter"] != updated["drive_letter"]
+                         and self._only_card_for_mount(old))
             if is_new:
                 self._connections.append(updated)
             else:
@@ -2820,7 +2898,7 @@ class App(tk.Tk):
                 try: save_settings(self._settings)
                 except OSError: pass
             self._render()
-            if apply:
+            if apply or moved:
                 self.apply_connection(old, updated)
         EditDialog(self, conn, on_save, is_new=is_new)
 
@@ -3086,48 +3164,30 @@ class App(tk.Tk):
                             "Passwords, sudo passwords and key passphrases are not included.", parent=parent)
 
     def import_connections(self, parent):
-        import copy, string
         path = filedialog.askopenfilename(parent=parent, title="Import connections",
                                           filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
         if not path:
             return
+        # Everything is checked before anything is added, so a bad file adds nothing
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            items = data["connections"] if isinstance(data, dict) else data
-            items = [c for c in items if isinstance(c, dict) and c.get("host") and c.get("user")]
+            items, left_out = clean_import(data, self._connections, letter_present)
         except Exception as e:
             messagebox.showerror("Import", f"That isn't a connections file:\n{e}", parent=parent)
             return
         if not items:
             messagebox.showinfo("Import", "No connections found in that file.", parent=parent)
             return
-        ids = {c["id"] for c in self._connections}
-        letters = {c["drive_letter"] for c in self._connections}
-        need_pw, base = [], int(time.time() * 1000)
-        for i, raw in enumerate(items):
-            c = dict(new_connection(), **copy.deepcopy(raw))
-            c["password"] = ""
-            c["passphrase"] = ""
-            c["sudo_password"] = ""
-            if c["id"] in ids:
-                c["id"] = str(base + i)
-            for j, t in enumerate(c.get("tunnels", [])):
-                t["id"] = f"{c['id']}-{j}"
-            if c["drive_letter"] in letters:
-                free = [f"{l}:" for l in reversed(string.ascii_uppercase[3:])
-                        if f"{l}:" not in letters and not letter_present(f"{l}:")]
-                if free:
-                    c["drive_letter"] = free[0]
-            ids.add(c["id"])
-            letters.add(c["drive_letter"])
-            if c.get("auth_type") == "password":
-                need_pw.append(c["name"])
-            self._connections.append(c)
+        self._connections.extend(items)
         save_connections(self._connections)
         self._render()
         self.log(f"[INFO] Imported {len(items)} connection(s) from {path}\n")
         msg = f"Imported {len(items)} connection(s)."
+        if left_out:
+            msg += (f"\n\n{left_out} tunnel{'s' * (left_out != 1)} couldn't be read and "
+                    f"{'were' if left_out != 1 else 'was'} left out.")
+        need_pw = [c["name"] for c in items if c["auth_type"] == "password"]
         if need_pw:
             msg += ("\n\nAdd the password with Edit (or use Key login) for:\n- "
                     + "\n- ".join(need_pw))
@@ -3259,14 +3319,33 @@ class App(tk.Tk):
         self.open_edit_dialog(dup)
 
     def delete_connection(self, cid):
+        """Remove a connection. A drive it has mounted is disconnected first:
+        with its card gone, nothing could disconnect it any more."""
+        conn = self.find_conn(cid)
+        unmount = conn and self._only_card_for_mount(conn)
         self.tunnels.stop_conn(cid)
         w = self._tunnel_windows.pop(cid, None)
         if w and w.winfo_exists():
             w.destroy()
         self._wait_online.pop(cid, None)
+        self._wait_free.discard(cid)
         self._connections = [c for c in self._connections if c["id"] != cid]
         save_connections(self._connections)
         self._render()
+        if unmount:
+            self.log(f"[INFO] Disconnecting {conn['drive_letter']}, its connection "
+                     f"{conn['name']} was deleted.\n")
+            threading.Thread(target=disconnect, args=(conn,), kwargs={"log": self.log},
+                             daemon=True).start()
+
+    def _only_card_for_mount(self, conn):
+        """Is this connection's letter mounted, with no other connection using
+        that letter? Then only this card can disconnect it, so deleting the
+        connection or moving it to another letter must unmount it first. (With
+        a shared letter the other one may be the mount, so it's left alone.)"""
+        return self._ours_mounted(conn) and not any(
+            c["drive_letter"] == conn["drive_letter"] and c["id"] != conn["id"]
+            for c in self._connections)
 
     def wait_for_server(self, cid):
         """The server can't be reached: keep checking and connect once it's back.
@@ -3386,6 +3465,13 @@ class App(tk.Tk):
                              f"not auto-connecting {conn['name']}.\n")
         threading.Thread(target=w, daemon=True).start()
 
+    def _connect_by_id(self, cid):
+        """Connect from a worker thread's request: the card is looked up now,
+        because redrawing the list (sort, move, edit) replaces the cards."""
+        card = self._cards.get(cid)
+        if card and card.winfo_exists() and card._status not in ("connecting", "connected"):
+            card._connect()
+
     def _auto_connect_one(self, cid):
         card = self._cards.get(cid)
         if card and card._status in ("checking", "disconnected", "error"):
@@ -3466,7 +3552,7 @@ class App(tk.Tk):
                                 self._wait_free.discard(cid)
                                 self.log(f"[INFO] {drive} is free again, connecting "
                                          f"{conn['name']}.\n")
-                                self.after(0, card._connect)
+                                self.after(0, self._connect_by_id, cid)
                         if want and state == "mounted":
                             space_at[drive] = time.time()
                             threading.Thread(target=self._ping_server, args=(conn,),
@@ -3508,7 +3594,7 @@ class App(tk.Tk):
                                 self._wait_online.pop(cid, None)
                                 self.log(f"[INFO] {conn['host']} is back, connecting "
                                          f"{conn['name']}.\n")
-                                self.after(0, card._connect)
+                                self.after(0, self._connect_by_id, cid)
                             else:
                                 self._wait_online[cid] = now + SERVER_CHECK_SECS
                         state = "waiting"
@@ -3856,6 +3942,9 @@ class App(tk.Tk):
             return
         file_log(msg)
         def w():
+            # Never raise here: report_callback_exception logs through this
+            if not (hasattr(self, "log_text") and self.log_text.winfo_exists()):
+                return
             self.log_text.configure(state="normal")
             self.log_text.insert("end", msg)
             # Trim to the most recent LOG_MAX_LINES lines
@@ -3865,7 +3954,7 @@ class App(tk.Tk):
             self.log_text.configure(state="disabled")
         try:
             self.after(0, w)
-        except RuntimeError:
+        except (RuntimeError, tk.TclError):
             pass  # window not running yet or already closed; the file log has it
 
     def set_card_status(self, cid, status, delay=0):
@@ -3916,6 +4005,7 @@ class App(tk.Tk):
         log_text = self.log_text.get("1.0", "end-1c")
         log_was_visible = self._log_visible
         statuses = {cid: c._status for cid, c in self._cards.items()}
+        update_shown = bool(self._update_banner.winfo_manager())
         for w in self.winfo_children():
             w.destroy()
         self.configure(bg=BG)
@@ -3927,6 +4017,9 @@ class App(tk.Tk):
             if cid in self._cards:
                 self._cards[cid]._set(st)
         self.check_requirements(log_missing=False)
+        if update_shown and self._update_info:  # the new banner, in the new colours
+            info, self._update_info = self._update_info, None
+            self._show_update(info)
         if log_text and self._settings["log_enabled"]:
             self.log_text.configure(state="normal")
             self.log_text.insert("end", log_text + "\n")
