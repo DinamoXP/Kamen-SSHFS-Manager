@@ -149,7 +149,21 @@ def _dpapi_decrypt(token: str) -> str:
 SETTINGS_PATH = CONFIG_PATH.parent / "settings.json"
 
 DEFAULT_SETTINGS = {"theme": "dark", "log_enabled": True, "start_minimized": True,
-                    "auto_restart_hung": True, "check_updates": True}
+                    "auto_restart_hung": True, "check_updates": True,
+                    # Notifications (see notify.py): when, then how
+                    "alert_offline": True, "alert_hung": True, "alert_back": True,
+                    "alert_delay": 60, "alert_windows": True, "alert_sound": "default",
+                    "alert_email": False, "alert_email_provider": "gmail",
+                    "alert_smtp_host": "", "alert_smtp_port": 587,
+                    "alert_smtp_security": "starttls", "alert_email_user": "",
+                    "alert_email_password": "", "alert_email_from": "", "alert_email_to": "",
+                    "alert_webhook": False, "alert_webhook_url": "",
+                    "alert_telegram": False, "alert_telegram_token": "",
+                    "alert_telegram_chat": ""}
+
+# Kept encrypted in settings.json, like the connection passwords (a webhook
+# URL usually holds a secret key too)
+SECRET_SETTINGS = ("alert_email_password", "alert_telegram_token", "alert_webhook_url")
 
 RELEASES_URL = "https://github.com/DinamoXP/Kamen-SSHFS-Manager/releases/latest"
 
@@ -256,6 +270,11 @@ def load_settings():
         pass
     if s.get("theme") not in THEMES:
         s["theme"] = "dark"
+    for key in SECRET_SETTINGS:
+        try:
+            s[key] = _dpapi_decrypt(s.get(key) or "")
+        except Exception:
+            s[key] = ""
     return s
 
 def write_json(path, data, indent=2):
@@ -286,7 +305,13 @@ def write_json(path, data, indent=2):
         raise
 
 def save_settings(settings):
-    write_json(SETTINGS_PATH, settings)
+    data = dict(settings)
+    for key in SECRET_SETTINGS:
+        try:
+            data[key] = _dpapi_encrypt(data.get(key) or "")
+        except Exception:
+            data[key] = ""
+    write_json(SETTINGS_PATH, data)
 
 BROKEN_COPY = None  # set by load_connections(keep_bad=True), see there
 

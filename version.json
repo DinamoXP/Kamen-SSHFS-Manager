@@ -1,5 +1,5 @@
 {
-  "version": "2.4.7",
+  "version": "2.4.8",
   "name": "Kamen SSHFS Manager",
   "released": "2026-12-25",
   "versioning": "major.minor.patch - minor and patch each cap at 9, then roll over (e.g. 1.1.9 -> 1.2.0, 1.9.9 -> 2.0.0)"

@@ -532,6 +532,196 @@ class TunnelRestart(unittest.TestCase):
         self.assertEqual(starts[0]["state"], "stopped")
 
 
+class Alerts(unittest.TestCase):
+    ON = {"alert_offline": True, "alert_hung": True, "alert_back": True, "alert_delay": 60}
+
+    def test_waits_then_reports_once_then_back(self):
+        from kamen.notify import AlertTracker
+        a = AlertTracker()
+        self.assertEqual(a.update("1", "offline", 0, self.ON), [])     # just dropped
+        self.assertEqual(a.update("1", "waiting", 59, self.ON), [])
+        self.assertEqual(a.update("1", "offline", 60, self.ON), ["offline"])
+        self.assertEqual(a.update("1", "offline", 500, self.ON), [])   # only once
+        self.assertEqual(a.update("1", "mounted", 505, self.ON), ["back"])
+        self.assertEqual(a.update("1", "mounted", 510, self.ON), [])
+
+    def test_short_drop_stays_quiet(self):
+        from kamen.notify import AlertTracker
+        a = AlertTracker()
+        a.update("1", "offline", 0, self.ON)
+        self.assertEqual(a.update("1", "mounted", 30, self.ON), [])   # no "back" either
+
+    def test_switched_off_and_user_disconnect(self):
+        from kamen.notify import AlertTracker
+        a = AlertTracker()
+        quiet = dict(self.ON, alert_offline=False)
+        a.update("1", "offline", 0, quiet)
+        self.assertEqual(a.update("1", "offline", 100, quiet), [])
+        self.assertEqual(a.update("1", "hung", 100, quiet), [])         # new problem...
+        self.assertEqual(a.update("1", "hung", 160, quiet), ["hung"])   # ...after its own wait
+        a.forget("1")                                                   # user disconnected
+        self.assertEqual(a.update("1", "unmounted", 170, quiet), [])
+        self.assertEqual(a.update("1", "mounted", 180, quiet), [])
+
+    def test_back_after_reconnect(self):
+        # Server back: the drive is unmounted while it connects again, then mounted.
+        from kamen.notify import AlertTracker
+        a = AlertTracker()
+        a.update("1", "waiting", 0, self.ON)
+        self.assertEqual(a.update("1", "waiting", 60, self.ON), ["offline"])
+        self.assertEqual(a.update("1", "unmounted", 300, self.ON), [])
+        self.assertEqual(a.update("1", "unmounted", 320, self.ON), [])
+        self.assertEqual(a.update("1", "mounted", 330, self.ON), ["back"])
+        # Not mounted again in time: dropped without a word.
+        a.update("2", "hung", 0, self.ON)
+        self.assertEqual(a.update("2", "hung", 60, self.ON), ["hung"])
+        a.update("2", "unmounted", 70, self.ON)
+        self.assertEqual(a.update("2", "unmounted", 70 + a.REMOUNT_SECS, self.ON), [])
+        self.assertEqual(a.update("2", "mounted", 400, self.ON), [])
+        # Offline again while connecting: no second "offline", "back" once mounted.
+        a.update("3", "offline", 0, self.ON)
+        a.update("3", "offline", 60, self.ON)
+        a.update("3", "unmounted", 100, self.ON)
+        self.assertEqual(a.update("3", "waiting", 110, self.ON), [])
+        self.assertEqual(a.update("3", "mounted", 900, self.ON), ["back"])
+
+    def test_right_away(self):
+        from kamen.notify import AlertTracker
+        now = dict(self.ON, alert_delay=0, alert_back=False)
+        a = AlertTracker()
+        self.assertEqual(a.update("1", "hung", 0, now), ["hung"])
+        self.assertEqual(a.update("1", "busy", 5, now), [])
+
+    def test_texts(self):
+        from kamen import notify
+        conn = {"name": "NAS", "drive_letter": "N:", "host": "nas.lan"}
+        title, text = notify.describe("offline", conn, {})
+        self.assertIn("NAS (N:)", title)
+        self.assertIn("nas.lan", text)
+        self.assertIn("restarts by itself",
+                      notify.describe("hung", conn, {"auto_restart_hung": True})[1])
+        self.assertEqual(notify.channels({"alert_email": True, "alert_telegram": True}),
+                         ["Email", "Telegram"])
+
+    def test_secret_settings_are_encrypted(self):
+        path = Path(tempfile.mkdtemp()) / "settings.json"
+        with mock.patch.object(config, "SETTINGS_PATH", path):
+            config.save_settings(dict(config.DEFAULT_SETTINGS, alert_telegram_token="123:abc",
+                                      alert_webhook_url="https://hook/secret"))
+            raw = path.read_text(encoding="utf-8")
+            self.assertNotIn("123:abc", raw)
+            self.assertNotIn("hook/secret", raw)
+            s = config.load_settings()
+        self.assertEqual((s["alert_telegram_token"], s["alert_webhook_url"]),
+                         ("123:abc", "https://hook/secret"))
+        self.assertTrue(s["alert_windows"])  # defaults for anything not saved
+
+
+class AlertChannels(unittest.TestCase):
+    CONN = {"name": "NAS", "drive_letter": "N:", "host": "nas.lan"}
+
+    def test_webhook_posts_json(self):
+        from kamen import notify
+        got = {}
+        class Hook(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got["type"] = self.headers["Content-Type"]
+                got["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.send_response(204)
+                self.end_headers()
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Hook)
+        threading.Thread(target=srv.handle_request, daemon=True).start()
+        url = f"http://127.0.0.1:{srv.server_address[1]}/hook"
+        notify.send_webhook({"alert_webhook_url": url}, "offline", "T", "msg", self.CONN)
+        srv.server_close()
+        self.assertEqual(got["type"], "application/json")
+        self.assertEqual((got["body"]["event"], got["body"]["drive"], got["body"]["text"]),
+                         ("offline", "N:", "T\nmsg"))
+        self.assertEqual(got["body"]["content"], got["body"]["text"])
+
+    def test_webhook_errors(self):
+        from kamen import notify
+        with self.assertRaises(RuntimeError):
+            notify.send_webhook({"alert_webhook_url": "ftp://x"}, "test", "T", "m", self.CONN)
+        results = notify.send_remote({"alert_webhook": True, "alert_webhook_url": "http://127.0.0.1:9/"},
+                                     "test", "T", "m", self.CONN)
+        self.assertEqual(results[0][0], "Webhook")
+        self.assertIn("can't be reached", results[0][1])
+
+    def test_telegram(self):
+        from kamen import notify
+        import urllib.error
+        calls = []
+        def fake_post(url, data, headers):
+            calls.append((url, data))
+            return b'{"ok": true, "result": {}}'
+        s = {"alert_telegram_token": "123:abc", "alert_telegram_chat": "42"}
+        with mock.patch.object(notify, "_post", fake_post):
+            notify.send_telegram(s, "T", "msg")
+        self.assertEqual(calls[0][0], "https://api.telegram.org/bot123:abc/sendMessage")
+        self.assertIn(b"chat_id=42", calls[0][1])
+        def refused(url, data, headers):
+            raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+        with mock.patch.object(notify, "_post", refused):
+            with self.assertRaises(RuntimeError) as e:
+                notify.send_telegram(s, "T", "msg")
+        self.assertIn("token is wrong", str(e.exception))
+        self.assertNotIn("123:abc", str(e.exception))   # never shows the token
+
+    def test_telegram_find_chat(self):
+        from kamen import notify
+        updates = {"ok": True, "result": [
+            {"message": {"chat": {"id": 1, "first_name": "Old"}}},
+            {"message": {"chat": {"id": 777, "first_name": "Kamen"}}}]}
+        with mock.patch.object(notify, "_post", lambda *a: json.dumps(updates).encode()):
+            self.assertEqual(notify.telegram_find_chat("1:x"), ("777", "Kamen"))
+        with mock.patch.object(notify, "_post", lambda *a: b'{"ok": true, "result": []}'):
+            with self.assertRaises(RuntimeError):
+                notify.telegram_find_chat("1:x")
+
+    def test_email_providers_and_sending(self):
+        from kamen import notify
+        self.assertEqual(notify.smtp_server({"alert_email_provider": "gmail"}),
+                         ("smtp.gmail.com", 587, "starttls"))
+        self.assertEqual(notify.smtp_server({"alert_email_provider": "custom",
+                                             "alert_smtp_host": "mail.me", "alert_smtp_port": 2525,
+                                             "alert_smtp_security": "none"}),
+                         ("mail.me", 2525, "none"))
+        s = {"alert_email_provider": "gmail", "alert_email_user": "me@gmail.com",
+             "alert_email_password": "app pw", "alert_email_to": "a@x.org; b@y.org"}
+        with mock.patch("smtplib.SMTP") as smtp:
+            server = smtp.return_value
+            server.__enter__.return_value = server  # like smtplib: "with" gives the same object
+            notify.send_email(s, "Server offline: NAS (N:)", "text")
+        smtp.assert_called_once_with("smtp.gmail.com", 587, timeout=20)
+        server.starttls.assert_called_once()
+        server.login.assert_called_once_with("me@gmail.com", "app pw")
+        msg = server.send_message.call_args[0][0]
+        self.assertEqual((msg["To"], msg["From"]), ("a@x.org, b@y.org", "me@gmail.com"))
+        self.assertEqual(msg["Subject"], "Server offline: NAS (N:)")
+
+    def test_email_wrong_password(self):
+        from kamen import notify
+        import smtplib
+        s = {"alert_email_provider": "yahoo", "alert_email_user": "me@yahoo.com",
+             "alert_email_password": "x"}
+        with mock.patch("smtplib.SMTP_SSL") as smtp:
+            smtp.return_value.login.side_effect = smtplib.SMTPAuthenticationError(535, b"no")
+            with self.assertRaises(RuntimeError) as e:
+                notify.send_email(s, "T", "m")
+        self.assertIn("app password", str(e.exception))
+
+    def test_summary(self):
+        from kamen.ui import alert_summary  # ui first, as the app does
+        self.assertEqual(alert_summary(config.DEFAULT_SETTINGS), "On: Windows")
+        self.assertEqual(alert_summary(dict(config.DEFAULT_SETTINGS, alert_telegram=True)),
+                         "On: Windows, Telegram")
+        self.assertEqual(alert_summary(dict(config.DEFAULT_SETTINGS, alert_offline=False,
+                                            alert_hung=False)), "Off")
+
+
 class DriveLeftBehind(unittest.TestCase):
     def test_only_card_for_mount(self):
         from kamen.ui import App

@@ -1,8 +1,9 @@
 """All windows: main window, connection cards, dialogs, theme and tray."""
 
-from . import config, update, winutil
+from . import config, notify, update, winutil
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -1105,6 +1106,7 @@ class Card(tk.Frame):
 
     def _disconnect(self):
         self.mgr._wait_online.pop(self.conn["id"], None)
+        self.mgr._alerts.forget(self.conn["id"])
         self.mgr.log(f"[INFO] Disconnecting {self.conn['name']}...\n")
         def w():
             disconnect(self.conn, log=self.mgr.log)
@@ -1995,6 +1997,17 @@ class SettingsDialog(tk.Toplevel):
              "restarted, and when the server is offline the drive waits for it and comes "
              "back by itself. On by default.")
 
+        section("Notifications")
+        row = tk.Frame(body, bg=BG)
+        row.pack(anchor="w", padx=(18, 0), pady=(2, 4))
+        btn = mk_btn(row, "Notifications...", lambda: NotificationsDialog(
+            self, parent, self.settings, self._alerts_saved))
+        btn.pack(side="left")
+        Tooltip(btn, "When a drive's server goes offline or a drive stops responding:\n"
+                     "a Windows notification with a sound, email, webhook or Telegram")
+        self.lbl_alerts = mk_label(row, alert_summary(settings), fg=FG_MUTED, font=FONT_SMALL)
+        self.lbl_alerts.pack(side="left", padx=(10, 0))
+
         section("Updates")
         self.update_var = tk.BooleanVar(value=settings.get("check_updates", False))
         tk.Checkbutton(body, text="Check for updates when the app starts",
@@ -2033,6 +2046,20 @@ class SettingsDialog(tk.Toplevel):
                              check_updates=self.update_var.get())
         self.destroy()
         self.on_save(self.settings)
+
+    def _alerts_saved(self, values):
+        """The Notifications window saves at once (its own Save button), into
+        the app and into this window's copy, so this Save doesn't undo it."""
+        self.settings.update(values)
+        app = self.master
+        app._settings.update(values)
+        try:
+            save_settings(app._settings)
+        except OSError as e:
+            messagebox.showerror("Notifications", f"Couldn't save:\n{e}", parent=self)
+        app.log(f"[INFO] Notifications: {alert_summary(values)}.\n")
+        if self.winfo_exists():
+            self.lbl_alerts.configure(text=alert_summary(values))
 
     def _check_now(self, app):
         self.btn_check.configure(state="disabled")
@@ -2456,6 +2483,11 @@ class App(tk.Tk):
         self._log_visible = False
         self._tray_icon = None
         self._stop = threading.Event()
+        self._alerts = notify.AlertTracker()
+        self._alert_queue = queue.Queue()
+        self._alert_icon = None      # temporary tray icon for a Windows notification
+        self._alert_icon_job = None
+        threading.Thread(target=self._alert_worker, daemon=True).start()
         self._build()
         self._render()
         missing = self.check_requirements()
@@ -3329,6 +3361,7 @@ class App(tk.Tk):
             w.destroy()
         self._wait_online.pop(cid, None)
         self._wait_free.discard(cid)
+        self._alerts.forget(cid)
         self._connections = [c for c in self._connections if c["id"] != cid]
         save_connections(self._connections)
         self._render()
@@ -3362,6 +3395,7 @@ class App(tk.Tk):
     def stop_waiting(self, cid):
         """Disconnect on a card whose server is offline."""
         self._wait_online.pop(cid, None)
+        self._alerts.forget(cid)
         conn = self.find_conn(cid)
         if conn and self._ours_mounted(conn):
             self.kill_mount(cid)
@@ -3438,6 +3472,7 @@ class App(tk.Tk):
         if not conns:
             return
         for c in conns:
+            self._alerts.forget(c["id"])
             self.set_card_status(c["id"], "stopping")
         def done(conn, ok):
             self.set_card_status(conn["id"], "disconnected" if ok else "hung")
@@ -3492,6 +3527,8 @@ class App(tk.Tk):
             return
         conn = card.conn
         card._set("stopping")
+        if not then_connect:
+            self._alerts.forget(cid)
         self.log(f"[INFO] {'Restarting' if then_connect else 'Killing'} {conn['drive_letter']} "
                  f"({conn['name']})...\n")
         def w():
@@ -3606,8 +3643,6 @@ class App(tk.Tk):
                     elif state == "offline" and prev != "offline":
                         self.log(f"[WARN] {drive} ({conn['name']}): {conn['host']} can't be "
                                  f"reached. Waiting for it to come back.\n")
-                        self._notify(f"{conn['name']} ({drive}): the server is offline. "
-                                     f"The drive comes back when the server does.")
                     elif state == "mounted" and prev in ("busy", "offline") and drive not in since:
                         self.log(f"[INFO] {drive} is responding again.\n")
                     if state == "hung":
@@ -3630,6 +3665,9 @@ class App(tk.Tk):
                         hits.pop(drive, None)
                         since.pop(drive, None)
                         restarted.discard(drive)
+                    events = self._alerts.update(cid, state, now, self._settings)
+                    if events:
+                        self._send_alerts(conn, events)
                     self._drive_state[drive] = state
                     snapshot.append((cid, state))
                 try:
@@ -3701,8 +3739,90 @@ class App(tk.Tk):
         pids = _find_sshfs_pids_for_drive(drive)
         self.log(f"[HUNG] {drive} not responding since {time.strftime('%H:%M:%S')} "
                  f"(sshfs PID {', '.join(pids) or 'unknown'})\n")
-        self._notify(f"{conn['name']} ({drive}) is not responding. "
-                     f"Open {APP_NAME} to restart it.")
+
+    def _send_alerts(self, conn, events):
+        """Poll worker: hand each event to the notifications the user picked
+        (Settings > Notifications)."""
+        s = self._settings
+        for event in events:
+            title, text = notify.describe(event, conn, s)
+            self.log(f"[ALERT] {title}\n")
+            if s.get("alert_windows"):
+                try:
+                    self.after(0, self._windows_alert, title, text, s.get("alert_sound", "default"))
+                except (RuntimeError, tk.TclError):
+                    pass
+            if notify.channels(s):
+                self._alert_queue.put((event, title, text, dict(conn)))
+
+    def _alert_worker(self):
+        """Sends email, webhook and Telegram notifications one after another,
+        in order. One that fails is tried again every minute for a while:
+        often the PC's own network is down, which is why the drive went offline."""
+        while not self._stop.is_set():
+            try:
+                event, title, text, conn = self._alert_queue.get(timeout=1)
+            except queue.Empty:
+                continue
+            left = notify.channels(self._settings)
+            for attempt in range(notify.RETRIES):
+                failed = []
+                for name, error in notify.send_remote(self._settings, event, title, text, conn,
+                                                      only=left):
+                    if error:
+                        failed.append(name)
+                        if attempt == 0:
+                            self.log(f"[ALERT] {name} failed: {error} Trying again every minute.\n")
+                    else:
+                        self.log(f"[ALERT] Sent by {name.lower()}: {title}\n")
+                left = failed
+                if not left or self._stop.wait(notify.RETRY_SECS):
+                    break
+            if left and not self._stop.is_set():
+                self.log(f"[ALERT] Gave up sending by {', '.join(left).lower()}: {title}\n")
+
+    def _windows_alert(self, title, text, sound):
+        """A Windows notification (a toast on Windows 10 and 11) with the chosen
+        sound. Windows shows these for a tray icon; while the window is open
+        there is none, so a temporary one shows it and goes away again."""
+        NIIF_USER, NIIF_NOSOUND = 0x4, 0x10
+        def show(icon):
+            try:
+                from pystray._util import win32
+                icon._message(win32.NIM_MODIFY, win32.NIF_INFO, szInfo=text[:255],
+                              szInfoTitle=title[:63],
+                              dwInfoFlags=NIIF_USER | (0 if sound == "default" else NIIF_NOSOUND))
+            except Exception:
+                icon.notify(text[:255], title[:63])
+            if sound != "default":
+                notify.play_sound(sound)
+        if self._tray_icon:
+            show(self._tray_icon)
+            return
+        if self._alert_icon:  # still there from a notification a moment ago
+            show(self._alert_icon)
+        else:
+            try:
+                import pystray
+            except Exception:
+                return
+            icon = self._alert_icon = pystray.Icon(APP_NAME + " alert", _make_logo(64), APP_NAME)
+            def setup(i):
+                i.visible = True
+                show(i)
+            threading.Thread(target=icon.run, args=(setup,), daemon=True).start()
+        if self._alert_icon_job:
+            self.after_cancel(self._alert_icon_job)
+        self._alert_icon_job = self.after(20000, self._remove_alert_icon)
+
+    def _remove_alert_icon(self):
+        self._alert_icon_job = None
+        icon, self._alert_icon = self._alert_icon, None
+        if icon:
+            try:
+                icon.stop()
+            except Exception:
+                pass
 
     def _free_letter(self):
         import string
@@ -4179,6 +4299,7 @@ class App(tk.Tk):
 
     def _finish_close(self):
         self._stop.set()
+        self._remove_alert_icon()
         self.tunnels.stop_all()
         if hasattr(self, "_tray_icon") and self._tray_icon:
             self._tray_icon.stop()
@@ -4188,3 +4309,4 @@ class App(tk.Tk):
 # Last, so these modules can copy every helper defined above
 from .ui_tasks import OutputDialog, TaskDialog, TasksWindow  # noqa: E402
 from .ui_tunnels import TunnelDialog, TunnelsWindow  # noqa: E402
+from .ui_notify import NotificationsDialog, alert_summary  # noqa: E402

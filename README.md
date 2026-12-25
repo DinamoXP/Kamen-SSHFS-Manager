@@ -138,6 +138,10 @@ From then on, updates come through **Update Now**.
 - Tells a busy drive (a big copy) from a frozen one, so copies are never cut off
 - When a server is offline the card says so, and the drive connects by itself
   when the server is back
+- **Notifications** when a drive's server goes offline, a drive stops
+  responding, or it works again: a Windows notification with the sound you
+  pick, email (Gmail, Yahoo, iCloud, Zoho or your own mail server), a webhook
+  (Slack, Discord, scripts) or Telegram (see [Notifications](#notifications))
 - Automatic reconnect when the network drops; one copy of the app at a time
 - The version is shown in the title bar and next to the app name; hover over
   it to see the build date and time
@@ -194,6 +198,7 @@ Open with the **⚙ Settings** button. Defaults are shown in bold.
 | Start minimized to tray | **On** / Off (applies when Windows starts the app)  |
 | Restart a drive that stops responding | **On** / Off (after 60 s of no answer while the server is up and no data has moved for 2 minutes; a drive busy with a big copy is never restarted, and a drive whose server is offline waits for it) |
 | Enable debug log        | **On** / Off (also written to `kamen.log`)          |
+| Notifications... (button) | When and how you're told about a drive with a problem: **Windows notification** with the Windows sound, after **1 minute**; email, webhook and Telegram are off until you set them up (see [Notifications](#notifications)) |
 | Check for updates when the app starts | **On** / Off (at start and once a day; see [Updates](#updates)) |
 | Check for Updates (button) | Asks GitHub right now, even with the setting above off |
 | Connections             | **Export...** / **Import...** a `.json` file of your connections (no passwords) |
@@ -201,6 +206,48 @@ Open with the **⚙ Settings** button. Defaults are shown in bold.
 Imported connections get new ids, and if a drive letter is already used the
 import picks a free one. Connections that used a saved password need it
 typed in again (the import lists them).
+
+## Notifications
+
+**⚙ Settings** > **Notifications...** sets when the app tells you about a drive
+and how.
+
+**Notify me when** (all on by default):
+
+- **A drive's server goes offline**: the server can't be reached. The drive
+  comes back by itself when the server does.
+- **A drive stops responding**: the server is up, but the drive doesn't
+  answer (see [Connection Behavior](#connection-behavior)).
+- **It works again**: sent only after one of the two above was sent.
+
+**Wait before notifying** (default **1 minute**; Right away, 1, 2, 5 or 15
+minutes): a problem must last this long before anything is sent, so short drops,
+like the PC waking up or the network starting, stay quiet. Disconnecting a
+drive yourself never sends anything.
+
+**Notify me by** (tick any number of them):
+
+| Way | What you fill in |
+|---|---|
+| **Windows notification** (on by default) | **Sound**: Windows default, None, any sound from `C:\Windows\Media`, or a `.wav` file of your own. The play button plays it |
+| **Email** | **Provider**: Gmail, Yahoo Mail, iCloud Mail, Zoho Mail or Custom server. For the first four, your email address and an **app password** (the **Get an app password** link opens the right page); your normal password doesn't work there. Custom server: SMTP server, port, security (STARTTLS, SSL/TLS or None), username, password and From address. **Send to**: empty sends it to yourself; separate several addresses with commas |
+| **Webhook** | A URL that gets a JSON POST. Its `text` and `content` fields are what Slack, Discord and many others show; `event` (`offline`, `hung`, `back` or `test`), `title`, `message`, `drive`, `name`, `host`, `pc`, `time` and `app` are there for scripts |
+| **Telegram** | Make a bot with [@BotFather](https://t.me/BotFather) and paste its **Bot token**. Send your bot any message, then click **Find my chat ID** |
+
+Outlook.com and Hotmail can't send these emails: Microsoft no longer lets
+apps sign in to send mail with a password. Use another provider, or a webhook
+or Telegram.
+
+**Send Test** sends a test through every way that is ticked, with what is
+filled in right now, and shows ✓ or ✗ with the reason for each. Nothing is
+saved until you click **Save**.
+
+If an email, webhook or Telegram message can't be sent (often because the
+PC's own network is what went down), the app tries again every minute for 15
+minutes. Each notification is also written to the log as an `[ALERT]` line.
+
+The email password, the bot token and the webhook URL are stored encrypted
+(Windows DPAPI) in `settings.json`, like connection passwords.
 
 ## Updates
 
@@ -384,8 +431,8 @@ opening it hangs), the app notices within about 10 seconds:
 
 - The card shows **"not responding"** next to the drive letter, with
   **Restart** (kill the mount and mount it again) and **Kill** buttons.
-- A tray notification and a `[HUNG]` log line say which drive and which sshfs
-  process.
+- A `[HUNG]` log line says which drive and which sshfs process, and a
+  notification goes out the way you picked in [Notifications](#notifications).
 - The rest of the app keeps working, and the app still opens normally while a
   drive is stuck.
 - With **Restart a drive that stops responding** on (the default), the app
@@ -530,7 +577,7 @@ All in `%APPDATA%\kamen-sshfs-manager\`:
 | File               | Contents                                          |
 |--------------------|---------------------------------------------------|
 | `connections.json` | Saved connections (passwords DPAPI-encrypted)     |
-| `settings.json`    | Theme, logging and startup preferences            |
+| `settings.json`    | Theme, logging, startup and notification preferences (email password, bot token and webhook URL DPAPI-encrypted) |
 | `tasks.json`       | Tasks and the output of their last run            |
 | `kamen.log`        | Log file (rotated at 1 MB, last 3 kept; never contains passwords) |
 | `askpass.cmd`      | Helper used by the SSH button when run from source |
@@ -569,7 +616,7 @@ To check that a download is genuine:
 ## Privacy
 
 The app collects no data and sends nothing about you or your connections
-anywhere. It connects to:
+anywhere you didn't set up yourself. It connects to:
 
 - the SSH servers you configure;
 - GitHub, at start and once a day, to read the newest release version, while
@@ -578,6 +625,10 @@ anywhere. It connects to:
 - GitHub, to download the new exe, only when you click **Update Now**.
 - winget or the official WinFsp and SSHFS-Win releases on GitHub, only when
   you click **Install for me**.
+- the mail server, webhook or Telegram you set up in
+  [Notifications](#notifications), only to send a notification or a test.
+  These are off until you turn them on. A notification says which drive,
+  server name and address, and the PC's name.
 
 Download pages open in your browser only when you click a download button.
 
