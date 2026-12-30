@@ -8,9 +8,11 @@ import sys
 import threading
 import time
 
+from . import freeze
 from .config import (
     CONFIG_PATH,
     file_log,
+    load_settings,
     write_json,
 )
 from .ssh import (
@@ -248,8 +250,9 @@ MOUNT_OPTIONS = [
 # Bump this whenever a change to the sshfs arguments only takes effect after a
 # drive is mounted again: on start the app then remounts drives mounted the
 # older way by itself (see App._upgrade_mounts). 1 = before 1.9.1,
-# 2 = VolumePrefix (network share registration).
-MOUNT_FORMAT = 2
+# 2 = VolumePrefix (network share registration), 3 = request log for the
+# freeze recorder.
+MOUNT_FORMAT = 3
 _FORMATS_PATH = CONFIG_PATH.parent / "mounts.json"
 
 def _load_formats():
@@ -498,6 +501,9 @@ def connect(conn, log=None):
         args.append("-oProxyCommand=" + shlex.join(
             jump_hop_args(conn, "ssh", skip_config=bool(problem))))
 
+    if load_settings().get("record_freezes"):
+        args.append(freeze.SSHFS_ARG)
+
     for opt in conn.get("extra_args", "").split():
         args.append(opt)
 
@@ -528,7 +534,7 @@ def connect(conn, log=None):
     # sshfs writes to a file, not a pipe to this app: a mount then keeps
     # working while the app is closed or restarting (e.g. Update Now), instead
     # of dying on its next message to a pipe nobody reads any more.
-    out_path = CONFIG_PATH.parent / f"sshfs-{drive[0].upper()}.log"
+    out_path = freeze.log_path(drive)
     try:
         with open(out_path, "wb") as out:
             proc = subprocess.Popen(
@@ -557,6 +563,8 @@ def connect(conn, log=None):
                             time.sleep(0.1)
                             continue
                         txt = line.decode(errors="replace").rstrip()
+                        if freeze.is_request_line(txt):
+                            continue
                         if "service sshfs has been started" in txt:
                             result[0] = True
                         if log: log(f"[SSHFS] {txt}\n")

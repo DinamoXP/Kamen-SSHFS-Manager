@@ -61,6 +61,14 @@ class AlertTracker:
     def __init__(self):
         self._open = {}  # connection id -> {"kind", "since", "sent", "left"}
 
+    def check(self, conn, state, now, settings):
+        """update() for a connection, unless it's left out of notifications
+        ("Send notifications for this drive" in Edit)."""
+        if conn.get("notify", True):
+            return self.update(conn["id"], state, now, settings)
+        self.forget(conn["id"])
+        return []
+
     def update(self, cid, state, now, settings):
         """Events due now for this connection: "offline", "hung" or "back"."""
         kind = self.BAD.get(state)

@@ -199,6 +199,7 @@ Open with the **⚙ Settings** button. Defaults are shown in bold.
 | Restart a drive that stops responding | **On** / Off (after 60 s of no answer while the server is up and no data has moved for 2 minutes; a drive busy with a big copy is never restarted, and a drive whose server is offline waits for it) |
 | Enable debug log        | **On** / Off (also written to `kamen.log`)          |
 | Notifications... (button) | When and how you're told about a drive with a problem: **Windows notification** with the Windows sound, after **1 minute**; email, webhook and Telegram are off until you set them up (see [Notifications](#notifications)) |
+| Record drive freezes    | **On** / Off (when a drive stops answering, saves a report in the `freezes` folder; see [Data Files](#data-files)) |
 | Check for updates when the app starts | **On** / Off (at start and once a day; see [Updates](#updates)) |
 | Check for Updates (button) | Asks GitHub right now, even with the setting above off |
 | Connections             | **Export...** / **Import...** a `.json` file of your connections (no passwords) |
@@ -226,6 +227,9 @@ and how.
 minutes): a problem must last this long before anything is sent, so short drops,
 like the PC waking up or the network starting, stay quiet. Disconnecting a
 drive yourself never sends anything.
+
+To leave one drive out, e.g. a PC that is often switched off, untick **Send
+notifications for this drive** in its Edit window.
 
 **Notify me by** (tick any number of them):
 
@@ -582,6 +586,8 @@ All in `%APPDATA%\kamen-sshfs-manager\`:
 | `settings.json`    | Theme, logging, startup and notification preferences (email password, bot token and webhook URL DPAPI-encrypted) |
 | `tasks.json`       | Tasks and the output of their last run            |
 | `kamen.log`        | Log file (rotated at 1 MB, last 3 kept; never contains passwords) |
+| `sshfs-X.log`      | Requests of drive X: since it was connected, kinds and times only, no file names or contents (trimmed at 20 MB) |
+| `freezes\`         | Reports of drives that stopped answering (last 20 kept): the end of the request log and the state of the connection |
 | `askpass.cmd`      | Helper used by the SSH button when run from source |
 | `keys\`            | Login keys created by **Key login...**            |
 
@@ -633,6 +639,9 @@ anywhere you didn't set up yourself. It connects to:
   server name and address, and the PC's name.
 
 Download pages open in your browser only when you click a download button.
+
+The full [Privacy Policy](PRIVACY.md) lists what is sent, what is stored on your
+PC and how to delete it.
 
 ## Support
 

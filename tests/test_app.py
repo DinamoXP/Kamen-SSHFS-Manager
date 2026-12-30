@@ -563,6 +563,17 @@ class Alerts(unittest.TestCase):
         self.assertEqual(a.update("1", "unmounted", 170, quiet), [])
         self.assertEqual(a.update("1", "mounted", 180, quiet), [])
 
+    def test_drive_left_out(self):
+        from kamen.notify import AlertTracker
+        a = AlertTracker()
+        old, off = {"id": "1"}, {"id": "2", "notify": False}  # saved before the option: on
+        for conn, sent in ((old, ["offline"]), (off, [])):
+            a.check(conn, "offline", 0, self.ON)
+            self.assertEqual(a.check(conn, "offline", 60, self.ON), sent)
+        # Switched off after "offline" went out: no "back" either.
+        self.assertEqual(a.check(dict(old, notify=False), "offline", 70, self.ON), [])
+        self.assertEqual(a.check(dict(old, notify=False), "mounted", 80, self.ON), [])
+
     def test_back_after_reconnect(self):
         # Server back: the drive is unmounted while it connects again, then mounted.
         from kamen.notify import AlertTracker
@@ -615,6 +626,48 @@ class Alerts(unittest.TestCase):
         self.assertEqual((s["alert_telegram_token"], s["alert_webhook_url"]),
                          ("123:abc", "https://hook/secret"))
         self.assertTrue(s["alert_windows"])  # defaults for anything not saved
+
+
+class Freeze(unittest.TestCase):
+    LOG = ("[00001] STAT\n  [00001]          ATTRS       41bytes (1ms)\n"
+           "[00002] OPEN\n[00003] WRITE\n  [00003]         STATUS       32bytes (1ms)\n")
+
+    def setUp(self):
+        from kamen import freeze
+        self.dir = Path(tempfile.mkdtemp())
+        for name, value in (("CONFIG_PATH", self.dir / "connections.json"),
+                            ("REPORTS", self.dir / "freezes")):
+            p = mock.patch.object(freeze, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_finds_the_stuck_request(self):
+        from kamen import freeze
+        self.assertEqual(freeze.unanswered(self.LOG), [(2, "OPEN")])
+        self.assertTrue(freeze.is_request_line("[00002] OPEN"))
+        self.assertFalse(freeze.is_request_line("read: Connection reset by peer"))
+
+    def test_report(self):
+        from kamen import freeze
+        freeze.log_path("Q:").write_text(self.LOG)
+        conn = {"name": "NAS", "drive_letter": "Q:", "port": 22, "auth_type": "ask"}
+        with mock.patch.object(freeze.time, "sleep"):
+            text = freeze.report(conn, "busy", []).read_text(encoding="utf-8")
+        self.assertIn("without a reply the whole time: [00002] OPEN", text)
+        self.assertIn("still moving: no", text)
+
+    def test_trim_while_sshfs_writes(self):
+        from kamen import freeze
+        path = freeze.log_path("R:")
+        with open(path, "wb") as out, mock.patch.object(freeze, "LOG_MAX", 400_000), \
+                mock.patch.object(freeze, "TAIL", 100_000):
+            out.write(b"x" * 500_000)
+            out.flush()
+            freeze.trim("R:")
+            out.write(b"\n" + self.LOG.encode())
+            out.flush()
+            self.assertEqual(path.read_bytes()[:1000], bytes(1000))  # freed
+            self.assertEqual(freeze.unanswered(freeze.tail("R:")), [(2, "OPEN")])
 
 
 class AlertChannels(unittest.TestCase):

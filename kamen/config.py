@@ -149,7 +149,7 @@ def _dpapi_decrypt(token: str) -> str:
 SETTINGS_PATH = CONFIG_PATH.parent / "settings.json"
 
 DEFAULT_SETTINGS = {"theme": "dark", "log_enabled": True, "start_minimized": True,
-                    "auto_restart_hung": True, "check_updates": True,
+                    "auto_restart_hung": True, "check_updates": True, "record_freezes": True,
                     # Notifications (see notify.py): when, then how
                     "alert_offline": True, "alert_hung": True, "alert_back": True,
                     "alert_delay": 60, "alert_windows": True, "alert_sound": "default",
@@ -387,7 +387,8 @@ def parse_port(value):
 _IMPORT_TYPES = {"id": str, "name": str, "host": str, "user": str, "remote_path": str,
                  "group": str, "key_path": str, "extra_args": str, "jump_host": str,
                  "auth_type": str, "drive_letter": str, "auto_connect": bool,
-                 "verify_host_key": bool, "read_only": bool, "mount_options": dict}
+                 "verify_host_key": bool, "read_only": bool, "notify": bool,
+                 "mount_options": dict}
 
 def _clean_tunnel(t):
     """An imported tunnel with its ports checked, or None if it can't be used."""
