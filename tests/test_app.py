@@ -4,6 +4,7 @@
 import hashlib
 import http.server
 import json
+import struct
 import sys
 import tempfile
 import threading
@@ -15,7 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from kamen import config, mounts, ssh, update, winutil  # noqa: E402
+from kamen import config, mounts, ssh, unfreeze, update, winutil  # noqa: E402
 
 
 class Imports(unittest.TestCase):
@@ -746,6 +747,108 @@ class DriveLeftBehind(unittest.TestCase):
         fake._ours_mounted.return_value = False
         b["drive_letter"] = "Y:"
         self.assertFalse(App._only_card_for_mount(fake, a))
+
+
+class Unfreeze(unittest.TestCase):
+    class Sock:
+        def __init__(self, serial=7, full=False):
+            self.serial, self.full, self.has, self.put_back = serial, full, True, 0
+            self.up, self.closed = True, False
+
+        def alive(self): return self.up
+        def ready(self): return self.has
+        def close(self): self.closed = True
+
+        def set_ready(self):
+            self.put_back += 1
+            self.has = not self.full
+
+    def setUp(self):
+        self.sock = self.Sock()
+        table = mock.Mock()
+        table.sockets.side_effect = lambda pid: [self.sock]
+        self.table, self.fixer = table, unfreeze.Unfreezer(table)
+
+    def rounds(self, n):
+        return [d for _ in range(n) for d in self.fixer.check({"L:": ["11"]})]
+
+    def test_working_drive_left_alone(self):
+        self.assertEqual(self.rounds(10), [])
+        self.assertEqual((self.sock.put_back, self.table.sockets.call_count), (0, 1))
+
+    def test_short_wait_left_alone(self):
+        for _ in range(5):
+            self.sock.has = False
+            self.rounds(unfreeze.STUCK_CHECKS - 1)
+            self.sock.has = True
+            self.rounds(1)
+        self.assertEqual(self.sock.put_back, 0)
+
+    def test_lost_signal_put_back(self):
+        self.sock.has = False
+        self.assertEqual(self.rounds(10), ["L:"])
+        self.assertEqual(self.sock.put_back, 1)
+
+    def test_full_socket_not_reported(self):
+        self.sock.has, self.sock.full = False, True
+        self.assertEqual(self.rounds(10), [])
+
+    def test_reconnect_and_unmount(self):
+        self.rounds(1)
+        old, self.sock = self.sock, self.Sock(8)
+        old.up = False
+        self.rounds(1)
+        self.assertTrue(old.closed)
+        self.assertFalse(self.sock.closed)
+        self.fixer.check({})
+        self.assertTrue(self.sock.closed)
+
+    def test_socket_found_in_memory(self):
+        t = unfreeze.SignalTable.__new__(unfreeze.SignalTable)
+        t.remote = 0x180335000
+        good = struct.pack("<QQQ", t.remote + 8 + 24 * 5, 0x2EC, 0x2F0)
+        odd = struct.pack("<QQQ", t.remote + 8 + 24 * 5 + 4, 0x2EC, 0x2F0)
+        no_handles = struct.pack("<QQQ", t.remote + 8 + 24 * 6, 0, 0)
+        self.assertEqual(t._entries(bytes(64) + good + odd + no_handles),
+                         {8 + 24 * 5: (0x2EC, 0x2F0)})
+
+    def test_unknown_library_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "cygwin1.dll").write_bytes(b"MZ" + bytes(5000))
+            with self.assertRaises(OSError):
+                unfreeze.create(str(Path(d) / "sshfs.exe"))
+
+
+    def test_app_uses_it(self):
+        """The app's own loop: finds SSHFS-Win, checks its drives, logs a fix."""
+        from kamen import ui
+        app, logged = mock.Mock(), threading.Event()
+        app._stop.wait.side_effect = [False, True]
+        app._cards = {"a": mock.Mock(conn={"drive_letter": "L:"}),
+                      "b": mock.Mock(conn={"drive_letter": "M:"})}
+        app._foreign = {"M:": "a USB stick"}
+        app.log.side_effect = lambda msg: logged.set()
+        fixer = mock.Mock()
+        fixer.check.return_value = ["L:"]
+        with mock.patch.object(ui.unfreeze, "create", return_value=fixer), \
+                mock.patch.object(mounts, "_find_sshfs", return_value="sshfs.exe"), \
+                mock.patch.object(ui, "_find_sshfs", return_value="sshfs.exe"), \
+                mock.patch.object(ui, "_find_sshfs_pids_for_drive", return_value=["11"]):
+            ui.App._watch_stuck(app)
+            self.assertTrue(logged.wait(5))
+        fixer.check.assert_called_once_with({"L:": ["11"]})
+        self.assertIn("L: was stuck", app.log.call_args[0][0])
+
+
+class MountFormats(unittest.TestCase):
+    def test_drives_connecting_together(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(mounts, "_FORMATS_PATH", Path(d) / "mounts.json"):
+            drives = [f"{c}:" for c in "HIKLMNXY"]
+            threads = [threading.Thread(target=mounts._save_format, args=(x, 2)) for x in drives]
+            for t in threads: t.start()
+            for t in threads: t.join()
+            self.assertEqual(mounts._load_formats(), dict.fromkeys(drives, 2))
 
 
 if __name__ == "__main__":

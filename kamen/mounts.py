@@ -251,6 +251,7 @@ MOUNT_OPTIONS = [
 # 2 = VolumePrefix (network share registration).
 MOUNT_FORMAT = 2
 _FORMATS_PATH = CONFIG_PATH.parent / "mounts.json"
+_formats_lock = threading.Lock()  # drives connect at the same time on start
 
 def _load_formats():
     try:
@@ -260,15 +261,16 @@ def _load_formats():
         return {}
 
 def _save_format(drive, fmt):
-    formats = _load_formats()
-    if fmt is None:
-        formats.pop(drive, None)
-    else:
-        formats[drive] = fmt
-    try:
-        write_json(_FORMATS_PATH, formats, indent=None)
-    except OSError:
-        pass
+    with _formats_lock:
+        formats = _load_formats()
+        if fmt is None:
+            formats.pop(drive, None)
+        else:
+            formats[drive] = fmt
+        try:
+            write_json(_FORMATS_PATH, formats, indent=None)
+        except OSError:
+            pass
 
 def mount_format(drive):
     """MOUNT_FORMAT the drive's current mount was made with, or None if this

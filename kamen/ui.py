@@ -1,6 +1,6 @@
 """All windows: main window, connection cards, dialogs, theme and tray."""
 
-from . import config, notify, update, winutil
+from . import config, notify, unfreeze, update, winutil
 import json
 import os
 import queue
@@ -41,6 +41,7 @@ from .config import (
 from .mounts import (
     MOUNT_FORMAT,
     MOUNT_OPTIONS,
+    _find_sshfs,
     _find_sshfs_pids_for_drive,
     connect,
     disconnect,
@@ -2507,6 +2508,7 @@ class App(tk.Tk):
         else:
             self._auto_connect()
         self._poll()
+        self._watch_stuck()
         self._auto_start_tunnels()
         update.cleanup_old()
         self._update_loop()
@@ -3686,6 +3688,38 @@ class App(tk.Tk):
                     if self._stop.is_set():
                         return  # app closed
                     # main loop not started yet: try again on the next round
+        threading.Thread(target=loop, daemon=True).start()
+
+    def _watch_stuck(self):
+        """Frees a drive whose sshfs waits forever to send (see unfreeze.py),
+        within a few seconds and without breaking the copy."""
+        def loop():
+            fixer, pids, looked_up = None, {}, 0
+            while not self._stop.wait(1):
+                try:
+                    now = time.time()
+                    if now - looked_up >= 10:
+                        looked_up = now
+                        if not fixer:
+                            exe = _find_sshfs()
+                            if not exe:
+                                continue
+                            try:
+                                fixer = unfreeze.create(exe)
+                            except OSError as e:
+                                self.log(f"[INFO] Stuck copies can't be freed with this "
+                                         f"SSHFS-Win version: {e}\n")
+                                return
+                        drives = {card.conn["drive_letter"] for card in list(self._cards.values())}
+                        pids = {d: _find_sshfs_pids_for_drive(d) for d in drives
+                                if d and d not in self._foreign}
+                    if fixer:
+                        for drive in fixer.check(pids):
+                            self.log(f"[INFO] {drive} was stuck while sending data. "
+                                     f"Got it moving again.\n")
+                except Exception as e:
+                    config.file_log(f"[WARN] Checking for stuck drives failed: {e!r}\n")
+                    looked_up = time.time() + 50
         threading.Thread(target=loop, daemon=True).start()
 
     @staticmethod

@@ -135,6 +135,8 @@ From then on, updates come through **Update Now**.
 - **Log File** button opens the folder with the log file
 - Live status polling (every 5 s) that can't freeze the app, with
   **Restart** / **Kill** for a drive that stops responding
+- Frees a copy that gets stuck halfway because of a bug in the library SSHFS-Win
+  uses: the copy carries on by itself after a few seconds
 - Tells a busy drive (a big copy) from a frozen one, so copies are never cut off
 - When a server is offline the card says so, and the drive connects by itself
   when the server is back
@@ -442,6 +444,12 @@ opening it hangs), the app notices within about 10 seconds:
   drive is stuck.
 - With **Restart a drive that stops responding** on (the default), the app
   restarts it by itself after 60 seconds.
+
+Some freezes in the middle of a copy come from a bug in Cygwin, the library
+SSHFS-Win runs on: it can lose the signal that tells sshfs to keep sending. The
+app watches for this and puts the signal back, so the copy carries on without
+disconnecting the drive. The log then says the drive was stuck and is moving
+again.
 
 Before calling a drive frozen, the app checks why it's slow:
 
