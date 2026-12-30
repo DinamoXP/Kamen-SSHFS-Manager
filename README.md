@@ -1,4 +1,4 @@
-![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=860674ee)
+![Kamen SSHFS Manager: mount SSH folders as Windows drive letters](images/banner.png?v=81f0b2ae)
 
 # Kamen SSHFS Manager
 
@@ -17,7 +17,7 @@ connections, 2FA support and automatic reconnect.
 **[Download the latest version](https://github.com/DinamoXP/Kamen-SSHFS-Manager/releases/latest/download/Kamen.SSHFS.Manager.exe)** (Windows 10/11, 64-bit) and see
 [Install](#install).
 
-![Kamen SSHFS Manager main window with four drives: three mounted with their disk usage, one waiting for its offline server](images/main.jpg?v=e435ba97)
+![Kamen SSHFS Manager main window with four drives: three mounted with their disk usage, one waiting for its offline server](images/main.jpg?v=06974e3d)
 
 ## Install
 
@@ -69,7 +69,7 @@ From then on, updates come through **Update Now**.
 
 | New connection | Settings |
 |:---:|:---:|
-| ![Connection details form with Test Connection and Browse](images/new_connection.jpg?v=f4ccd919) | ![Settings window with theme, startup, connections, drive, notification, update and logging options](images/settings.jpg?v=8d6894bd) |
+| ![Connection details form with Test Connection and Browse](images/new_connection.jpg?v=933adffa) | ![Settings window with theme, startup, connections, drive, notification, update and logging options](images/settings.jpg?v=5cc23063) |
 
 ## Features
 
@@ -148,7 +148,7 @@ From then on, updates come through **Update Now**.
 
 ## Groups and Search
 
-![Main window with connections in Home, Work and Clients groups, the Clients group folded, and the search box](images/groups.jpg?v=69ef393f)
+![Main window with connections in Home, Work and Clients groups, the Clients group folded, and the search box](images/groups.jpg?v=3ccd1606)
 
 Give connections a **Group** in the Edit window (for example Home, Work or
 Clients), or right-click a card and choose **Move to Group...**. Connections
@@ -171,7 +171,7 @@ With 6 or more connections, a **Search** box shows in the header. Type part of
 a name, host, user, group or drive letter (for example `z:`) to show only the
 matching connections. **Ctrl+F** jumps to it and **Esc** clears it.
 
-![Search box with "server" typed: only Web Server and Media Server are shown](images/search.jpg?v=70fbcd61)
+![Search box with "server" typed: only Web Server and Media Server are shown](images/search.jpg?v=8a4a9e15)
 
 **All Drives** > **Sort by Name**, **Sort by Drive Letter** or **Sort by
 Status** (connected first) puts each group in order once; Move Up / Move Down
