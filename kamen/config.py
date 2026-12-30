@@ -149,7 +149,7 @@ def _dpapi_decrypt(token: str) -> str:
 SETTINGS_PATH = CONFIG_PATH.parent / "settings.json"
 
 DEFAULT_SETTINGS = {"theme": "dark", "log_enabled": True, "start_minimized": True,
-                    "auto_restart_hung": True, "check_updates": True, "record_freezes": True,
+                    "auto_restart_hung": True, "check_updates": True,
                     # Notifications (see notify.py): when, then how
                     "alert_offline": True, "alert_hung": True, "alert_back": True,
                     "alert_delay": 60, "alert_windows": True, "alert_sound": "default",

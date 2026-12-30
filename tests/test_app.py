@@ -628,48 +628,6 @@ class Alerts(unittest.TestCase):
         self.assertTrue(s["alert_windows"])  # defaults for anything not saved
 
 
-class Freeze(unittest.TestCase):
-    LOG = ("[00001] STAT\n  [00001]          ATTRS       41bytes (1ms)\n"
-           "[00002] OPEN\n[00003] WRITE\n  [00003]         STATUS       32bytes (1ms)\n")
-
-    def setUp(self):
-        from kamen import freeze
-        self.dir = Path(tempfile.mkdtemp())
-        for name, value in (("CONFIG_PATH", self.dir / "connections.json"),
-                            ("REPORTS", self.dir / "freezes")):
-            p = mock.patch.object(freeze, name, value)
-            p.start()
-            self.addCleanup(p.stop)
-
-    def test_finds_the_stuck_request(self):
-        from kamen import freeze
-        self.assertEqual(freeze.unanswered(self.LOG), [(2, "OPEN")])
-        self.assertTrue(freeze.is_request_line("[00002] OPEN"))
-        self.assertFalse(freeze.is_request_line("read: Connection reset by peer"))
-
-    def test_report(self):
-        from kamen import freeze
-        freeze.log_path("Q:").write_text(self.LOG)
-        conn = {"name": "NAS", "drive_letter": "Q:", "port": 22, "auth_type": "ask"}
-        with mock.patch.object(freeze.time, "sleep"):
-            text = freeze.report(conn, "busy", []).read_text(encoding="utf-8")
-        self.assertIn("without a reply the whole time: [00002] OPEN", text)
-        self.assertIn("still moving: no", text)
-
-    def test_trim_while_sshfs_writes(self):
-        from kamen import freeze
-        path = freeze.log_path("R:")
-        with open(path, "wb") as out, mock.patch.object(freeze, "LOG_MAX", 400_000), \
-                mock.patch.object(freeze, "TAIL", 100_000):
-            out.write(b"x" * 500_000)
-            out.flush()
-            freeze.trim("R:")
-            out.write(b"\n" + self.LOG.encode())
-            out.flush()
-            self.assertEqual(path.read_bytes()[:1000], bytes(1000))  # freed
-            self.assertEqual(freeze.unanswered(freeze.tail("R:")), [(2, "OPEN")])
-
-
 class AlertChannels(unittest.TestCase):
     CONN = {"name": "NAS", "drive_letter": "N:", "host": "nas.lan"}
 

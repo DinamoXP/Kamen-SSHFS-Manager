@@ -1,6 +1,6 @@
 """All windows: main window, connection cards, dialogs, theme and tray."""
 
-from . import config, freeze, notify, update, winutil
+from . import config, notify, update, winutil
 import json
 import os
 import queue
@@ -2039,11 +2039,6 @@ class SettingsDialog(tk.Toplevel):
                        **radio).pack(anchor="w", padx=(18, 0))
         note("Also saved to kamen.log in the app's settings folder. When off, the "
              "Debug Log panel is hidden and nothing is recorded.")
-        self.freeze_var = tk.BooleanVar(value=settings.get("record_freezes", True))
-        tk.Checkbutton(body, text="Record drive freezes", variable=self.freeze_var,
-                       **radio).pack(anchor="w", padx=(18, 0))
-        note("Saves a report in the freezes folder, next to kamen.log, when a drive stops "
-             "answering. Changes apply when a drive is next connected.")
 
         bar = tk.Frame(self, bg=BG)
         bar.pack(fill="x", padx=14, pady=(14, 14))
@@ -2055,7 +2050,6 @@ class SettingsDialog(tk.Toplevel):
     def _save(self):
         self.settings.update(theme=self.theme_var.get(),
                              log_enabled=self.log_var.get(),
-                             record_freezes=self.freeze_var.get(),
                              start_with_windows=self.sww_var.get(),
                              start_minimized=self.min_var.get(),
                              auto_restart_hung=self.restart_var.get(),
@@ -3653,10 +3647,6 @@ class App(tk.Tk):
                         state = "waiting"
                     prev = episode.get(drive)
                     episode[drive] = state
-                    if state == "mounted":
-                        freeze.trim(drive)
-                    elif state in ("busy", "hung") and prev != state:
-                        self._record_freeze(conn, state, self._sshfs_pids(drive, pid_cache, now))
                     if state == "busy" and prev != "busy":
                         self.log(f"[INFO] {drive} is slow to answer but was moving data "
                                  f"recently: busy, not frozen.\n")
@@ -3752,18 +3742,6 @@ class App(tk.Tk):
     def _ping_server(self, conn):
         """Poll worker, every 30 s per connected drive: ping time for its card."""
         self._ping[conn["id"]] = ping_ms(conn["host"])
-
-    def _record_freeze(self, conn, state, pids):
-        """Poll worker: save a freeze report without holding up the polling."""
-        if not self._settings.get("record_freezes"):
-            return
-        def work():
-            try:
-                path = freeze.report(conn, state, pids)
-                self.log(f"[INFO] {conn['drive_letter']} freeze report saved: {path.name}\n")
-            except Exception as e:
-                self.log(f"[WARN] {conn['drive_letter']} freeze report failed: {e}\n")
-        threading.Thread(target=work, daemon=True).start()
 
     def _report_hung(self, conn):
         """Runs on the poll worker, once per hang."""

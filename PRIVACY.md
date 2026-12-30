@@ -62,9 +62,7 @@ Everything is in `%APPDATA%\kamen-sshfs-manager`:
 | `tasks.json` | Your tasks and the output of their last run | Until you delete the task |
 | `keys` folder | Login keys made by **Key login...** | Until you delete them |
 | `kamen.log` | What the app did, including server names, addresses and usernames | Up to 4 files of 1 MB each; the oldest is replaced |
-| `sshfs-*.log` | Messages from each drive's connection and, with **Record drive freezes** on, the kinds and times of its requests. No file names or contents | Replaced each time the drive connects |
-| `freezes` folder | Reports about drives that stopped answering: the end of that request log, your PC's SSH connections (IP addresses) and the server's status, which the app reads over a new login | The last 20 |
-| `mounts.json`, `askpass.cmd` | Working files | Replaced as needed |
+| `sshfs-*.log`, `mounts.json`, `askpass.cmd` | Working files for connected drives | Replaced as drives connect |
 
 Only if you use the matching feature, the app also keeps:
 
@@ -88,8 +86,7 @@ how long it keeps it:
 
 - **Updates:** untick **Check for updates when the app starts** in Settings.
 - **Notifications:** turn each kind on or off in **Settings > Notifications...**.
-- **Log and freeze reports:** untick **Enable debug log** and **Record drive
-  freezes** in Settings. Reports are never sent anywhere.
+- **Log:** untick **Enable debug log** in Settings.
 - **Passwords:** choose **Ask Each Time** for a connection, or log in with a key.
 
 ## Deleting Your Data
