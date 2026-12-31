@@ -200,7 +200,10 @@ class Helpers(unittest.TestCase):
         import os
         first = winutil.cpu_ms([os.getpid()])
         self.assertIsInstance(first, float)
-        sum(i * i for i in range(300000))  # use some CPU
+        # Windows counts CPU time in steps of about 16 ms: use some until it shows
+        end = time.time() + 10
+        while winutil.cpu_ms([os.getpid()]) == first and time.time() < end:
+            sum(i * i for i in range(10000))
         self.assertGreater(winutil.cpu_ms([os.getpid()]), first)
         self.assertIsNone(winutil.cpu_ms([]))
 
